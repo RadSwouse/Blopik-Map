@@ -740,6 +740,11 @@
         <textarea id="calReportText" readonly>${html(state.calReport)}</textarea>
         <div class="row"><button class="btn sm primary" id="calReportCopy">Copy</button><a class="btn sm" id="calReportDl" download="pikmin-decor-report.json">Download</a></div></div>`;
     }
+    if (!state.readings.length) {
+      out += `<p class="muted small">No readings yet. Save one above, then use these:</p>
+      <div class="row"><button class="btn primary" disabled>Test cell models against my readings</button>
+        <button class="btn" disabled>📋 Report for Claude</button></div>`;
+    }
     if (state.calResults) out += calResultsHtml();
     out += `<details><summary>Export / import readings</summary>
       <p class="muted small">Export to back up your readings or send them to whoever is tuning the tool.</p>
