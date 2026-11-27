@@ -101,6 +101,12 @@ const HTML = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
     await page.waitForTimeout(400);
     await page.mouse.click(xy[0], xy[1]);
     await page.waitForTimeout(500);
+    // typed coordinates set the reading location too
+    await page.fill('#calCoords', `${la.toFixed(7)}, ${lo.toFixed(7)}`);
+    await page.click('#calCoordsForm button[type="submit"]');
+    await page.waitForTimeout(600);
+    const typedOk = await page.evaluate(([la, lo]) => { const c = window.PBApp.state.cal; return c.src === 'typed' && Math.abs(c.lat - la) < 1e-6 && Math.abs(c.lon - lo) < 1e-6; }, [la, lo]);
+    if (!typedOk) errors.push('typed calibration coordinates not applied');
     for (const id of det2) await page.click(`#calChips .chip[data-id="${id}"]`);
     await page.click('#calSave');
     await page.click('#calTest');

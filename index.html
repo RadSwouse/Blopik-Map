@@ -1723,7 +1723,7 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
   const E = window.PBEngine;
   const $ = (s) => document.querySelector(s);
   const html = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const APP_VERSION = '2.1.0';
+  const APP_VERSION = '2.3.0';
   // Official decor icons (Pikipedia), inlined by build.py; emoji is the fallback
   const ICONS = window.PB_ICONS || {};
   const ICON_IMG = {};
@@ -2441,7 +2441,10 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
     let out = `<h3>Log a real detector reading</h3>
       <p class="muted small">Stand still, open the detector and wait for the icons. Then tap the map where you are (or use GPS), tick exactly the icons the game showed, and save. A few readings in varied places let the tool test which cell model matches the game.</p>
       <div class="row" style="margin-bottom:8px"><button class="btn sm" id="calGps">📍 Use my GPS</button>
-      <span class="muted small">${c.lat != null ? `Location: ${c.lat.toFixed(5)}, ${c.lon.toFixed(5)} (${c.src === 'gps' ? 'GPS' : 'map tap'})` : 'Tap the map to set the location'}</span></div>
+      <span class="muted small">${c.lat != null ? `Location: ${c.lat.toFixed(5)}, ${c.lon.toFixed(5)} (${{ gps: 'GPS', typed: 'typed' }[c.src] || 'map tap'})` : 'Tap the map, use GPS, or type coordinates'}</span></div>
+      <form id="calCoordsForm" class="row" style="margin-bottom:8px;flex-wrap:nowrap" autocomplete="off">
+        <input id="calCoords" inputmode="decimal" placeholder="or type coordinates: 41.8318949, -88.1030305" style="flex:1;min-width:0;padding:6px 8px;border:1px solid var(--line);border-radius:8px">
+        <button class="btn sm" type="submit">Set</button></form>
       <input id="calFilter" placeholder="Filter icons…" style="width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:8px;margin-bottom:6px">
       <div class="chips" id="calChips">${all.map((id) => `<button class="chip ${c.sel.has(id) ? 'on' : ''}" data-id="${id}">${catLabel(id)}</button>`).join('')}</div>
       <input id="calNote" placeholder="Note (optional), e.g. 'icons appeared after 3 s'" value="${html(c.note)}" style="width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:8px;margin-top:8px">
@@ -2476,6 +2479,14 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
       c.note = $('#calNote').value; renderCalibrate();
     });
     $('#calNote').oninput = (e) => { c.note = e.target.value; };
+    $('#calCoordsForm').onsubmit = (e) => {
+      e.preventDefault();
+      const r = parseCoords($('#calCoords').value);
+      if (!r) { toast('Type coordinates as "latitude, longitude"'); return; }
+      c.lat = r[0].lat; c.lon = r[0].lon; c.src = 'typed';
+      frame(c.lat, c.lon, Math.max(map.zoom, 17));
+      setProbe(c.lat, c.lon, false).then(renderCalibrate);
+    };
     $('#calGps').onclick = () => locate((pos) => { c.lat = pos.lat; c.lon = pos.lon; c.src = 'gps'; c.acc = pos.acc; setProbe(pos.lat, pos.lon, false); frame(pos.lat, pos.lon, Math.max(map.zoom, 17)); renderCalibrate(); });
     $('#calSave').onclick = () => {
       state.readings.push({ id: Date.now(), t: new Date().toISOString(), lat: +c.lat.toFixed(7), lon: +c.lon.toFixed(7), src: c.src, acc: c.acc || null, observed: [...c.sel], note: c.note || '' });
