@@ -27,6 +27,16 @@ The cell grid isn't published. The default is **S2 level 17**: about 6 of those 
 fit in the 100 m range, which matches the detector's 6–7 icon limit. The **Calibrate**
 tab logs real detector readings and scores 60 model variants against them.
 
+## Calibration findings
+
+From real detector readings (Wheaton, IL, Nov 2026):
+
+- `shop=chocolate` counts as **Sweetshop** (shown 4 m from a Fannie May, absent 140 m away). `shop=confectionery` added too.
+- Small ponds 28 m away show **Waterside**, so areas now count if any part of a cell overlaps them.
+- Places 116–160 m away sometimes show, so either the cells are bigger than S2 level 17 or the reach is over 100 m.
+  Calibration now tests reach 100/125/150 m alongside cell size.
+- Under test: nail/beauty salons as Hair Salon; fast food as Restaurant.
+
 ## Files
 
 | Path | What |

@@ -4,7 +4,7 @@
 (function (root) {
   'use strict';
 
-  const ENGINE_VERSION = '2.2.0';
+  const ENGINE_VERSION = '2.4.0';
   const DEG = Math.PI / 180;
   const R_EARTH = 6371008.8;
   const M_PER_DEG_LAT = R_EARTH * DEG; // ~111195 m
@@ -27,7 +27,7 @@
   const CATEGORIES = [
     cat('restaurant', 'Restaurant', '🍽️', 'point', ['amenity=restaurant'], { generic: true }),
     cat('cafe', 'Café', '☕', 'point', ['amenity=cafe']),
-    cat('sweetshop', 'Sweetshop', '🍩', 'point', ['shop=pastry']),
+    cat('sweetshop', 'Sweetshop', '🍩', 'point', ['shop=pastry', 'shop=chocolate', 'shop=confectionery']), // chocolate: confirmed by a reading next to Fannie May
     cat('cinema', 'Movie Theater', '🍿', 'point', ['amenity=cinema']),
     cat('pharmacy', 'Pharmacy', '🪥', 'point', ['amenity=pharmacy']),
     cat('zoo', 'Zoo', '🦁', 'area', ['tourism=zoo']),
@@ -67,6 +67,11 @@
     cat('stationery', 'Stationery Store', '✏️', 'point', ['shop=stationery', 'shop=craft']),
   ];
   const CAT = Object.fromEntries(CATEGORIES.map((c) => [c.id, c]));
+  // Unconfirmed tag rules that calibration can test (each adds tags to a decor type).
+  const HYPOTHESES = {
+    beauty_hair: { label: 'nail/beauty salons count as Hair Salon', cat: 'hair_salon', tags: [['shop', 'beauty']] },
+    fastfood_restaurant: { label: 'fast food also counts as Restaurant', cat: 'restaurant', tags: [['amenity', 'fast_food']] },
+  };
   CATEGORIES.forEach((c, i) => {
     c.index = i;
     c.hue = Math.round((i * 137.508) % 360); // golden-angle hues: distinct colours
@@ -76,7 +81,8 @@
   const DEFAULT_OPTS = {
     grid: 's2-17',        // cell model: s2-16 | s2-17 | s2-18 | ll-0.00036 | ll-0.00072
     radius: 100,          // detector range in metres
-    areaRule: 'center',   // 'center' = cell centre inside polygon, 'overlap' = any part touches
+    areaRule: 'overlap',  // 'overlap' = any part touches (a pond 28 m away showed Waterside); 'center' = cell centre inside
+    hypotheses: [],       // extra tag rules under test, see HYPOTHESES
     cuisineMode: 'both',  // 'both' = sushi place also counts as Restaurant; 'specific' = cuisine wins
     bridgeMode: 'named',  // 'named' | 'all' | 'off'
     maxShown: 6,          // detector shows at most this many types (nearest first)
@@ -136,7 +142,11 @@
         if (opts.bridgeMode === 'off') continue;
         if (opts.bridgeMode === 'named' && !(tags.name || tags['bridge:name'])) continue;
       }
-      if (catMatches(c, tags, cuis)) out.push(c.id);
+      if (catMatches(c, tags, cuis)) { out.push(c.id); continue; }
+      for (const h of opts.hypotheses || []) {
+        const H = HYPOTHESES[h];
+        if (H && H.cat === c.id && H.tags.some(([k, v]) => tags[k] === v)) { out.push(c.id); break; }
+      }
     }
     if (opts.cuisineMode === 'specific' && out.some((id) => CAT[id].cuisine.length)) {
       return out.filter((id) => !CAT[id].generic);
@@ -464,6 +474,8 @@
   const POI_KEY = {};
   for (const c of CATEGORIES) for (const [k, v] of c.tags) if (!POI_KEY[v]) POI_KEY[v] = k;
   const STATION_SUB = new Set(['station', 'subway', 'light_rail', 'monorail']);
+  const HYPO_KEY = {};
+  for (const H of Object.values(HYPOTHESES)) for (const [k, v] of H.tags) if (!POI_KEY[v]) HYPO_KEY[v] = k;
   const WATER_CLASSES = new Set(['lake', 'river', 'pond']);
   const LANDCOVER_TAGS = { forest: ['landuse', 'forest'], wood: ['natural', 'wood'], park: ['leisure', 'park'], beach: ['natural', 'beach'] };
   const LANDUSE_TAGS = { stadium: ['leisure', 'stadium'], university: ['amenity', 'university'], college: ['amenity', 'college'], zoo: ['tourism', 'zoo'], theme_park: ['tourism', 'theme_park'] };
@@ -475,6 +487,7 @@
     else if (cls === 'railway' && STATION_SUB.has(sub)) tags.railway = 'station';
     else if (sub === 'bus_stop') tags.highway = 'bus_stop';
     else if (sub && POI_KEY[sub]) tags[POI_KEY[sub]] = sub;
+    else if (sub && HYPO_KEY[sub]) tags[HYPO_KEY[sub]] = sub;
     else return null;
     return tags;
   }
@@ -635,6 +648,8 @@
   }
 
   /** Every mapped place near a point (decor or not) — for calibration reports. */
+  const REPORT_NOISE = new Set(['parking', 'parking_entrance', 'bollard', 'bench', 'atm', 'waste_basket', 'bicycle_parking', 'toilets',
+    'drinking_water', 'recycling', 'vending_machine', 'gate', 'post_box', 'telephone', 'charging_station', 'shelter', 'lift_gate', 'motorcycle_parking']);
   function nearbyPlaces(store, lat, lon, r, opts) {
     opts = Object.assign({}, DEFAULT_OPTS, opts || {});
     const b = expandBBox({ s: lat, n: lat, w: lon, e: lon }, r), out = [];
@@ -642,6 +657,7 @@
     for (const k of tilesForBBox(b)) {
       const t = store.tiles.get(k); if (!t) continue;
       for (const p of t.raw || []) {
+        if (REPORT_NOISE.has(p.s)) continue;
         const d = distM(lat, lon, p.lat, p.lon); if (d > r) continue;
         out.push({ d: Math.round(d), name: p.name, osm: `poi ${p.c}/${p.s}`, decor: decorOf(poiTags({ class: p.c, subclass: p.s })) });
       }
@@ -1048,18 +1064,22 @@
   // ---------------------------------------------------------------------------
   // Calibration: compare logged detector readings with model variants
   // ---------------------------------------------------------------------------
+  /** Model variants for calibration: cell grid × area rule × detector reach × tag hypotheses. */
   function modelVariants(base) {
-    const grids = Object.keys(GRID_LABELS);
+    const hyps = Object.keys(HYPOTHESES);
+    const subsets = [[]];
+    for (const h of hyps) for (const sub of subsets.slice()) subsets.push(sub.concat(h));
     const out = [];
-    for (const grid of grids) for (const areaRule of ['center', 'overlap'])
-      for (const cuisineMode of ['both', 'specific']) for (const bridgeMode of ['named', 'all', 'off']) {
-        out.push(Object.assign({}, base, { grid, areaRule, cuisineMode, bridgeMode }));
+    for (const grid of Object.keys(GRID_LABELS)) for (const areaRule of ['center', 'overlap'])
+      for (const radius of [100, 125, 150]) for (const hypotheses of subsets) {
+        out.push(Object.assign({}, base, { grid, areaRule, radius, hypotheses }));
       }
     return out;
   }
   function describeModel(o) {
-    return `${GRID_LABELS[o.grid] || o.grid}; areas: ${o.areaRule === 'center' ? 'cell centre inside' : 'any overlap'}; ` +
-      `cuisine: ${o.cuisineMode === 'both' ? 'also counts as Restaurant' : 'replaces Restaurant'}; bridges: ${o.bridgeMode}`;
+    const h = (o.hypotheses || []).map((x) => HYPOTHESES[x] ? HYPOTHESES[x].label : x);
+    return `${GRID_LABELS[o.grid] || o.grid}; reach ${o.radius} m; areas: ${o.areaRule === 'center' ? 'cell centre inside' : 'any overlap'}` +
+      (h.length ? '; ' + h.join('; ') : '');
   }
   function predictAt(store, lat, lon, opts) {
     const o = Object.assign({}, DEFAULT_OPTS, opts);
@@ -1100,7 +1120,7 @@
     rayInside, segCross,
     DATA_Z, tileKeyFor, tileInfo, tilesForBBox, lonToTileX, latToTileY, tileXToLon, tileYToLat,
     decodeMVT, vtileToRecord, poiTags, cuisineQuery, parseCuisine, CUISINE_VALUES,
-    nearbyPlaces, TOPUP_SHOPS, TOPUP_CATS, topupQuery, parseTopup, topupTags, candidateQuery, parseCandidates, tileCandidates,
+    nearbyPlaces, HYPOTHESES, TOPUP_SHOPS, TOPUP_CATS, topupQuery, parseTopup, topupTags, candidateQuery, parseCandidates, tileCandidates,
     FeatureStore, buildCellIndex, detect, isolationGrid, findRegions, rankSpots, nearestSpot, distanceTransform,
     modelVariants, describeModel, predictAt, scoreReading, evaluateModels,
   };

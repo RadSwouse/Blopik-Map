@@ -89,6 +89,18 @@ test('place_of_worship only in Japan', () => {
   assert(!E.inJapan(37.56, 126.97) && !E.inJapan(35.1, 129.04) && !E.inJapan(43.1, 131.9), 'Seoul/Busan/Vladivostok excluded');
   assert(E.inJapan(43.06, 141.35) && E.inJapan(26.2, 127.68) && E.inJapan(33.59, 130.4), 'Sapporo/Naha/Fukuoka included');
 });
+test('chocolate shop → Sweetshop (calibration Nov 2026)', () => {
+  assert.deepStrictEqual(E.catsFor(E.poiTags({ class: 'shop', subclass: 'chocolate' }), 'node', 'point', O, 41.83, -88.1), ['sweetshop']);
+});
+test('hypotheses only apply when switched on', () => {
+  const beauty = E.poiTags({ class: 'shop', subclass: 'beauty' });
+  assert(beauty && beauty.shop === 'beauty', 'beauty kept for testing');
+  assert.deepStrictEqual(E.catsFor(beauty, 'node', 'point', O, 41.83, -88.1), []);
+  assert.deepStrictEqual(E.catsFor(beauty, 'node', 'point', Object.assign({}, O, { hypotheses: ['beauty_hair'] }), 41.83, -88.1), ['hair_salon']);
+  assert.deepStrictEqual(E.catsFor({ amenity: 'fast_food' }, 'node', 'point', Object.assign({}, O, { hypotheses: ['fastfood_restaurant'] }), 41.83, -88.1).sort(), ['burger', 'restaurant']);
+  assert.strictEqual(E.modelVariants(O).length, 5 * 2 * 3 * 4);
+  assert(E.HYPOTHESES && E.HYPOTHESES.beauty_hair, 'HYPOTHESES exported for the UI');
+});
 test('bridge modes', () => {
   const t = { bridge: 'yes', highway: 'footway' };
   assert.deepStrictEqual(E.catsFor(t, 'way', 'line', O, 47, -122), []);

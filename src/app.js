@@ -4,7 +4,7 @@
   const E = window.PBEngine;
   const $ = (s) => document.querySelector(s);
   const html = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const APP_VERSION = '2.3.0';
+  const APP_VERSION = '2.4.0';
   // Official decor icons (Pikipedia), inlined by build.py; emoji is the fallback
   const ICONS = window.PB_ICONS || {};
   const ICON_IMG = {};
@@ -29,7 +29,12 @@
   const saved = load();
   const state = {
     target: saved.target || null,
-    opts: Object.assign({}, E.DEFAULT_OPTS, saved.opts || {}),
+    opts: (() => {
+      const o = Object.assign({}, E.DEFAULT_OPTS, saved.opts || {});
+      if (!saved.migrated24) { o.areaRule = E.DEFAULT_OPTS.areaRule; o.hypotheses = []; } // 2.4: new default from calibration
+      if (!Array.isArray(o.hypotheses)) o.hypotheses = [];
+      return o;
+    })(),
     settings: Object.assign({
       basemap: 'openfreemap', cuisine: 'auto',
       showCells: true, showHeat: true, heatOpacity: 0.5,
@@ -49,7 +54,7 @@
     try {
       localStorage.setItem(LS_KEY, JSON.stringify({
         target: state.target, opts: state.opts, settings: state.settings,
-        view: { lat: map.lat, lon: map.lon, zoom: map.zoom }, readings: state.readings,
+        view: { lat: map.lat, lon: map.lon, zoom: map.zoom }, readings: state.readings, migrated24: true,
       }));
     } catch (e) { /* storage unavailable: fine */ }
   }
@@ -802,7 +807,7 @@
     };
     el.querySelectorAll('[data-use]').forEach((b) => b.onclick = () => {
       const r = state.calResults.list[+b.dataset.use];
-      Object.assign(state.opts, { grid: r.opts.grid, areaRule: r.opts.areaRule, cuisineMode: r.opts.cuisineMode, bridgeMode: r.opts.bridgeMode });
+      Object.assign(state.opts, { grid: r.opts.grid, areaRule: r.opts.areaRule, radius: r.opts.radius, hypotheses: (r.opts.hypotheses || []).slice() });
       toast('Model applied'); lastIndexKey = ''; state.calResults = null; renderSettings(); renderCalibrate(); analyze();
     });
   }
@@ -860,8 +865,9 @@
     btn.textContent = 'Testing models…';
     await new Promise((r) => setTimeout(r, 30));
     const list = E.evaluateModels(state.store, state.readings, E.modelVariants(state.opts));
-    const curKey = JSON.stringify([state.opts.grid, state.opts.areaRule, state.opts.cuisineMode, state.opts.bridgeMode]);
-    const current = list.find((r) => JSON.stringify([r.opts.grid, r.opts.areaRule, r.opts.cuisineMode, r.opts.bridgeMode]) === curKey);
+    const mk = (o) => JSON.stringify([o.grid, o.areaRule, o.radius, (o.hypotheses || []).slice().sort()]);
+    const curKey = mk(state.opts);
+    const current = list.find((r) => mk(r.opts) === curKey);
     state.calResults = { list, current, errs: errs.length };
     renderCalibrate();
   }
@@ -904,6 +910,8 @@
         <label for="sRad">Detector range (m)</label><input id="sRad" type="number" min="20" max="300" step="5" value="${o.radius}">
         <label for="sMax">Max icons shown</label><input id="sMax" type="number" min="1" max="12" value="${o.maxShown}">
       </div>
+      <p class="small" style="margin:10px 0 4px"><b>Unconfirmed rules</b> (Calibrate tests these for you):</p>
+      ${Object.entries(E.HYPOTHESES).map(([k, H]) => `<label class="small" style="display:flex;gap:8px;align-items:center;margin:4px 0"><input type="checkbox" data-hyp="${k}" ${(o.hypotheses || []).includes(k) ? 'checked' : ''}> ${ic(H.cat)} ${html(H.label)}</label>`).join('')}
       <p class="muted small">Defaults come from Pikipedia (100 m range, cell centre must be in range). S2 level 17 is the best guess so far: about 6 of its cells fit in the 100 m circle, matching the 6–7 icon limit. Use Calibrate to check.</p>
       <h3 style="margin-top:14px">Data</h3>
       <p class="small">Places, parks and water come from <b>OpenFreeMap</b> (OpenStreetMap data${vt.version ? `, extract of <b>${html(vt.version)}</b>` : ''}, refreshed weekly). The game refreshed its own map in October 2026, so places added to OSM since then can show here but not in the game.</p>
@@ -921,6 +929,10 @@
     const on = (id, fn) => { $(id).onchange = fn; };
     const remodel = () => { lastIndexKey = ''; persist(); analyze(); };
     on('#sGrid', (e) => { o.grid = e.target.value; remodel(); });
+    el.querySelectorAll('[data-hyp]').forEach((cb) => cb.onchange = () => {
+      const set = new Set(o.hypotheses || []); if (cb.checked) set.add(cb.dataset.hyp); else set.delete(cb.dataset.hyp);
+      o.hypotheses = [...set]; remodel();
+    });
     on('#sArea', (e) => { o.areaRule = e.target.value; remodel(); });
     on('#sCuis', (e) => { o.cuisineMode = e.target.value; remodel(); });
     on('#sBridge', (e) => { o.bridgeMode = e.target.value; remodel(); });
