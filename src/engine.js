@@ -223,6 +223,14 @@
           this._geom.set(key, c);
           return c;
         },
+        neighbors(key) {
+          const j = key % N, rest = (key - j) / N, i = rest % N, f = (rest - i) / N, out = [];
+          for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
+            const ii = i + di, jj = j + dj;
+            if ((di || dj) && ii >= 0 && jj >= 0 && ii < N && jj < N) out.push((f * N + ii) * N + jj);
+          }
+          return out;
+        },
       };
     } else if (id.startsWith('ll-')) {
       const d = parseFloat(id.slice(3));
@@ -243,6 +251,11 @@
           this._geom.set(key, c);
           return c;
         },
+        neighbors(key) {
+          const out = [];
+          for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) if (di || dj) out.push(key + di * W + dj);
+          return out;
+        },
       };
     } else {
       throw new Error('Unknown grid ' + id);
@@ -257,6 +270,19 @@
     }
     return { key, lat: center[0], lon: center[1], corners, bbox: { s, w, n, e } };
   }
+  function cellOverlapsBBox(c, b) {
+    if (!bboxOverlap(c.bbox, b)) return false;
+    for (const [la, lo] of c.corners) if (bboxContains(b, la, lo)) return true;
+    const segs = [];
+    for (let i = 0; i < 4; i++) { const p = c.corners[i], q = c.corners[(i + 1) % 4]; segs.push(p[0], p[1], q[0], q[1]); }
+    for (const [la, lo] of [[b.s, b.w], [b.s, b.e], [b.n, b.e], [b.n, b.w]]) if (rayInside(segs, la, lo)) return true;
+    const box = [[b.s, b.w], [b.s, b.e], [b.n, b.e], [b.n, b.w]];
+    for (let i = 0; i < 4; i++) for (let k = 0; k < 4; k++) {
+      const p = c.corners[i], q = c.corners[(i + 1) % 4], r = box[k], t = box[(k + 1) % 4];
+      if (segCross(p[0], p[1], q[0], q[1], r[0], r[1], t[0], t[1])) return true;
+    }
+    return false;
+  }
   /** All cell keys whose area intersects bbox (sampled lattice, robust across S2 faces). */
   function cellsInBBox(grid, b) {
     const keys = new Set();
@@ -266,6 +292,14 @@
       const lat = Math.min(la, b.n);
       for (let lo = b.w; lo <= b.e + dLon; lo += dLon) keys.add(grid.keyOf(lat, Math.min(lo, b.e)));
     }
+    // Sampling can skip thin slivers of tilted S2 cells: add any neighbour of a
+    // found cell that truly overlaps the box (a polygon-vs-box test).
+    const extra = [];
+    for (const k of keys) for (const nb of grid.neighbors(k)) {
+      if (keys.has(nb) || extra.includes(nb)) continue;
+      if (cellOverlapsBBox(grid.cell(nb), b)) extra.push(nb);
+    }
+    for (const k of extra) keys.add(k);
     return keys;
   }
 

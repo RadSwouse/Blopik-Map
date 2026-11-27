@@ -55,9 +55,18 @@ test('cellsInBBox covers every point in the box', () => {
   const g = E.getGrid('s2-18');
   const b = { s: 47.60, n: 47.605, w: -122.34, e: -122.333 };
   const keys = E.cellsInBBox(g, b);
-  for (let t = 0; t < 2000; t++) {
+  for (let t = 0; t < 200000; t++) {
     const la = b.s + Math.random() * (b.n - b.s), lo = b.w + Math.random() * (b.e - b.w);
     assert(keys.has(g.keyOf(la, lo)));
+  }
+  for (const gid of Object.keys(E.GRID_LABELS)) { // edges of the box too, every grid
+    const gg = E.getGrid(gid), kk = E.cellsInBBox(gg, b);
+    for (let t = 0; t <= 4000; t++) {
+      const f = t / 4000;
+      for (const [la, lo] of [[b.s, b.w + f * (b.e - b.w)], [b.n, b.w + f * (b.e - b.w)], [b.s + f * (b.n - b.s), b.w], [b.s + f * (b.n - b.s), b.e]]) {
+        assert(kk.has(gg.keyOf(la, lo)), gid + ' edge point missed');
+      }
+    }
   }
 });
 
