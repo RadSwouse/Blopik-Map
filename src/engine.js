@@ -484,7 +484,17 @@
     const L = (name) => (layers[name] ? layers[name] : { extent: 4096, features: [] });
 
     let ly = L('poi');
-    for (const f of ly.features) { const tags = poiTags(f.tags); if (tags) addPoint(ly.extent, f, tags, 'poi'); }
+    rec.raw = [];
+    for (const f of ly.features) {
+      const tags = poiTags(f.tags);
+      if (tags) addPoint(ly.extent, f, tags, 'poi');
+      // every POI, matched or not, for the calibration report
+      const pt = f.parts[0] && f.parts[0][0];
+      if (pt && pt[0] >= 0 && pt[1] >= 0 && pt[0] < ly.extent && pt[1] < ly.extent) {
+        const [lat, lon] = toLL(ly.extent, pt[0], pt[1]);
+        rec.raw.push({ lat, lon, name: f.tags.name || '', c: f.tags.class || '', s: f.tags.subclass || '' });
+      }
+    }
     ly = L('mountain_peak');
     for (const f of ly.features) if (f.tags.class === 'peak' || f.tags.class === 'volcano') addPoint(ly.extent, f, { natural: 'peak', name: f.tags.name || '', _src: 'mountain_peak' }, 'peak');
     ly = L('landcover');
@@ -588,6 +598,34 @@
       out.push({ lat: l.segs[0], lon: l.segs[1], name: l.tags.name || '' });
     }
     return out;
+  }
+
+  /** Every mapped place near a point (decor or not) — for calibration reports. */
+  function nearbyPlaces(store, lat, lon, r, opts) {
+    opts = Object.assign({}, DEFAULT_OPTS, opts || {});
+    const b = expandBBox({ s: lat, n: lat, w: lon, e: lon }, r), out = [];
+    const decorOf = (tags) => (tags ? catsFor(tags, 'node', 'point', opts, lat, lon) : []);
+    for (const k of tilesForBBox(b)) {
+      const t = store.tiles.get(k); if (!t) continue;
+      for (const p of t.raw || []) {
+        const d = distM(lat, lon, p.lat, p.lon); if (d > r) continue;
+        out.push({ d: Math.round(d), name: p.name, osm: `poi ${p.c}/${p.s}`, decor: decorOf(poiTags({ class: p.c, subclass: p.s })) });
+      }
+      for (const p of t.topup || []) {
+        const d = distM(lat, lon, p.lat, p.lon); if (d > r) continue;
+        out.push({ d: Math.round(d), name: p.tags.name || '', osm: 'overpass ' + ['shop', 'cuisine'].filter((k2) => p.tags[k2]).map((k2) => k2 + '=' + p.tags[k2]).join(' '), decor: catsFor(p.tags, 'node', 'point', opts, lat, lon).filter((id) => TOPUP_CATS.has(id)) });
+      }
+      for (const a of t.areas) {
+        if (!bboxContains(expandBBox(a.bbox, r), lat, lon)) continue;
+        const inside = rayInside(a.segs, lat, lon);
+        out.push({ d: inside ? 0 : Math.round(Math.min(r, distM(lat, lon, Math.max(a.bbox.s, Math.min(lat, a.bbox.n)), Math.max(a.bbox.w, Math.min(lon, a.bbox.e))))), name: a.tags.name || '', osm: a.tags._src + (inside ? ' (you are inside)' : ''), decor: catsFor(a.tags, 'way', 'area', opts, lat, lon) });
+      }
+    }
+    for (const p of store.extra.values()) {
+      const d = distM(lat, lon, p.lat, p.lon); if (d > r) continue;
+      if (!out.some((o) => o.d === Math.round(d) && o.name === (p.tags.name || ''))) out.push({ d: Math.round(d), name: p.tags.name || '', osm: 'overpass ' + (p.tags.shop ? 'shop=' + p.tags.shop : 'cuisine=' + p.tags.cuisine), decor: catsFor(p.tags, 'node', 'point', opts, lat, lon).filter((id) => TOPUP_CATS.has(id)) });
+    }
+    return out.sort((x, y) => x.d - y.d);
   }
 
   // ---------------------------------------------------------------------------
@@ -1028,7 +1066,7 @@
     rayInside, segCross,
     DATA_Z, tileKeyFor, tileInfo, tilesForBBox, lonToTileX, latToTileY, tileXToLon, tileYToLat,
     decodeMVT, vtileToRecord, poiTags, cuisineQuery, parseCuisine, CUISINE_VALUES,
-    TOPUP_SHOPS, TOPUP_CATS, topupQuery, parseTopup, topupTags, candidateQuery, parseCandidates, tileCandidates,
+    nearbyPlaces, TOPUP_SHOPS, TOPUP_CATS, topupQuery, parseTopup, topupTags, candidateQuery, parseCandidates, tileCandidates,
     FeatureStore, buildCellIndex, detect, isolationGrid, findRegions, rankSpots, nearestSpot, distanceTransform,
     modelVariants, describeModel, predictAt, scoreReading, evaluateModels,
   };

@@ -41,7 +41,7 @@
     index: null, ig: null, spots: [], heat: null,
     probe: null, probeDet: null, me: null, live: false,
     cal: { lat: null, lon: null, src: null, sel: new Set(), note: '' },
-    calResults: null, isolatable: null, failedTiles: new Set(),
+    calResults: null, calReport: null, isolatable: null, failedTiles: new Set(),
     tab: 'spots',
   };
   function load() { try { return JSON.parse(localStorage.getItem(LS_KEY)) || {}; } catch (e) { return {}; } }
@@ -731,7 +731,11 @@
     out += `<h3 style="margin-top:16px">Readings (${state.readings.length})</h3>`;
     if (state.readings.length) {
       out += '<table>' + state.readings.slice().reverse().map((r) => `<tr><td class="small">${new Date(r.t).toLocaleDateString()}<br>${r.lat.toFixed(4)}, ${r.lon.toFixed(4)}</td><td class="icons">${r.observed.map((id) => (id === 'roadside' || E.CAT[id] ? ic(id) : '?')).join(' ')}</td><td><button class="btn sm" data-show="${r.id}">Show</button> <button class="btn sm" data-del="${r.id}">✕</button></td></tr>`).join('') + '</table>';
-      out += `<div class="row" style="margin-top:10px"><button class="btn primary" id="calTest">Test cell models against my readings</button></div>`;
+      out += `<div class="row" style="margin-top:10px"><button class="btn primary" id="calTest">Test cell models against my readings</button>
+        <button class="btn" id="calReport">📋 Report for Claude</button></div>`;
+      if (state.calReport) out += `<div class="card"><p class="small" style="margin:0 0 6px">Report ready: tap <b>Copy</b> and paste it into your chat with Claude. It lists your readings, what the tool predicts there, and every mapped place within 200 m.</p>
+        <textarea id="calReportText" readonly>${html(state.calReport)}</textarea>
+        <div class="row"><button class="btn sm primary" id="calReportCopy">Copy</button><a class="btn sm" id="calReportDl" download="pikmin-decor-report.json">Download</a></div></div>`;
     }
     if (state.calResults) out += calResultsHtml();
     out += `<details><summary>Export / import readings</summary>
@@ -756,11 +760,14 @@
     $('#calGps').onclick = () => locate((pos) => { c.lat = pos.lat; c.lon = pos.lon; c.src = 'gps'; c.acc = pos.acc; setProbe(pos.lat, pos.lon, false); frame(pos.lat, pos.lon, Math.max(map.zoom, 17)); renderCalibrate(); });
     $('#calSave').onclick = () => {
       state.readings.push({ id: Date.now(), t: new Date().toISOString(), lat: +c.lat.toFixed(7), lon: +c.lon.toFixed(7), src: c.src, acc: c.acc || null, observed: [...c.sel], note: c.note || '' });
-      c.sel = new Set(); c.note = ''; state.calResults = null; persist(); toast('Reading saved'); renderCalibrate();
+      c.sel = new Set(); c.note = ''; state.calResults = null; state.calReport = null; persist(); toast('Reading saved'); renderCalibrate();
     };
     el.querySelectorAll('[data-del]').forEach((b) => b.onclick = () => { state.readings = state.readings.filter((r) => String(r.id) !== b.dataset.del); state.calResults = null; persist(); renderCalibrate(); });
     el.querySelectorAll('[data-show]').forEach((b) => b.onclick = () => { const r = state.readings.find((x) => String(x.id) === b.dataset.show); frame(r.lat, r.lon, 17.5); setProbe(r.lat, r.lon, false); });
     const t = $('#calTest'); if (t) t.onclick = testModels;
+    const rp = $('#calReport'); if (rp) rp.onclick = buildReport;
+    const rc = $('#calReportCopy'); if (rc) rc.onclick = () => copyText(state.calReport);
+    try { const dl = $('#calReportDl'); if (dl) dl.href = URL.createObjectURL(new Blob([state.calReport], { type: 'application/json' })); } catch (e) { /* */ }
     $('#calCopy').onclick = () => copyText($('#calExport').value);
     try { $('#calDl').href = URL.createObjectURL(new Blob([exportJson()], { type: 'application/json' })); } catch (e) { /* */ }
     $('#calImportBtn').onclick = () => {
@@ -785,6 +792,46 @@
   }
   function exportJson() {
     return JSON.stringify({ app: 'pikmin-decor-finder', version: APP_VERSION, exported: new Date().toISOString(), model: state.opts, mapData: 'OpenFreeMap ' + (vt.version || '?'), readings: state.readings }, null, 1);
+  }
+  async function buildReport() {
+    const btn = $('#calReport'); btn.disabled = true;
+    const say = (m) => { btn.textContent = m; };
+    try {
+      const keys = new Set();
+      for (const r of state.readings) E.tilesForBBox(E.expandBBox({ s: r.lat, n: r.lat, w: r.lon, e: r.lon }, 320)).forEach((k) => keys.add(k));
+      say('Loading map data…');
+      await ensureTiles([...keys]);
+      if (state.settings.cuisine !== 'never') {
+        cuisineQ.stopped = false; cuisineQ.failures = 0;
+        queueCuisine([...keys]);
+        const t0 = Date.now();
+        while ([...keys].some((k) => state.store.has(k) && !state.store.hasTopup(k)) && !cuisineQ.stopped && Date.now() - t0 < 120000) {
+          const left = [...keys].filter((k) => !state.store.hasTopup(k)).length;
+          say(`Loading extra data… ${left} left`);
+          await new Promise((r) => setTimeout(r, 1000));
+        }
+      }
+      say('Scoring models…');
+      await new Promise((r) => setTimeout(r, 30));
+      const ranking = E.evaluateModels(state.store, state.readings, E.modelVariants(state.opts));
+      const extraOk = [...keys].every((k) => state.store.hasTopup(k));
+      const report = {
+        app: 'pikmin-decor-finder', version: APP_VERSION, engine: E.ENGINE_VERSION, made: new Date().toISOString(),
+        mapData: 'OpenFreeMap ' + (vt.version || '?'), extraLookups: extraOk ? 'loaded' : (state.settings.cuisine === 'never' ? 'off' : 'incomplete (server busy)'),
+        model: state.opts,
+        readings: state.readings.map((r) => {
+          const pred = E.predictAt(state.store, r.lat, r.lon, state.opts);
+          const sc = E.scoreReading(pred, r.observed);
+          return { lat: r.lat, lon: r.lon, note: r.note || undefined, observed: r.observed, predicted: pred, gameOnly: sc.missing, toolOnly: sc.extra,
+            nearby: E.nearbyPlaces(state.store, r.lat, r.lon, 200, state.opts).slice(0, 80).map((x) => `${x.d}m ${x.name || '(no name)'} [${x.osm}] -> ${x.decor.join(',') || '-'}`) };
+        }),
+        ranking: ranking.slice(0, 8).map((x) => ({ score: Math.round(x.score * 100), exact: `${x.exact}/${x.n}`, model: x.label })),
+      };
+      state.calReport = JSON.stringify(report, null, 1);
+    } catch (e) {
+      toast('Report failed: ' + (e.message || e));
+    }
+    renderCalibrate();
   }
   async function testModels() {
     const btn = $('#calTest'); btn.disabled = true; btn.textContent = 'Loading map data…';

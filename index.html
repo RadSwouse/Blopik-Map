@@ -643,7 +643,17 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
     const L = (name) => (layers[name] ? layers[name] : { extent: 4096, features: [] });
 
     let ly = L('poi');
-    for (const f of ly.features) { const tags = poiTags(f.tags); if (tags) addPoint(ly.extent, f, tags, 'poi'); }
+    rec.raw = [];
+    for (const f of ly.features) {
+      const tags = poiTags(f.tags);
+      if (tags) addPoint(ly.extent, f, tags, 'poi');
+      // every POI, matched or not, for the calibration report
+      const pt = f.parts[0] && f.parts[0][0];
+      if (pt && pt[0] >= 0 && pt[1] >= 0 && pt[0] < ly.extent && pt[1] < ly.extent) {
+        const [lat, lon] = toLL(ly.extent, pt[0], pt[1]);
+        rec.raw.push({ lat, lon, name: f.tags.name || '', c: f.tags.class || '', s: f.tags.subclass || '' });
+      }
+    }
     ly = L('mountain_peak');
     for (const f of ly.features) if (f.tags.class === 'peak' || f.tags.class === 'volcano') addPoint(ly.extent, f, { natural: 'peak', name: f.tags.name || '', _src: 'mountain_peak' }, 'peak');
     ly = L('landcover');
@@ -747,6 +757,34 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
       out.push({ lat: l.segs[0], lon: l.segs[1], name: l.tags.name || '' });
     }
     return out;
+  }
+
+  /** Every mapped place near a point (decor or not) — for calibration reports. */
+  function nearbyPlaces(store, lat, lon, r, opts) {
+    opts = Object.assign({}, DEFAULT_OPTS, opts || {});
+    const b = expandBBox({ s: lat, n: lat, w: lon, e: lon }, r), out = [];
+    const decorOf = (tags) => (tags ? catsFor(tags, 'node', 'point', opts, lat, lon) : []);
+    for (const k of tilesForBBox(b)) {
+      const t = store.tiles.get(k); if (!t) continue;
+      for (const p of t.raw || []) {
+        const d = distM(lat, lon, p.lat, p.lon); if (d > r) continue;
+        out.push({ d: Math.round(d), name: p.name, osm: `poi ${p.c}/${p.s}`, decor: decorOf(poiTags({ class: p.c, subclass: p.s })) });
+      }
+      for (const p of t.topup || []) {
+        const d = distM(lat, lon, p.lat, p.lon); if (d > r) continue;
+        out.push({ d: Math.round(d), name: p.tags.name || '', osm: 'overpass ' + ['shop', 'cuisine'].filter((k2) => p.tags[k2]).map((k2) => k2 + '=' + p.tags[k2]).join(' '), decor: catsFor(p.tags, 'node', 'point', opts, lat, lon).filter((id) => TOPUP_CATS.has(id)) });
+      }
+      for (const a of t.areas) {
+        if (!bboxContains(expandBBox(a.bbox, r), lat, lon)) continue;
+        const inside = rayInside(a.segs, lat, lon);
+        out.push({ d: inside ? 0 : Math.round(Math.min(r, distM(lat, lon, Math.max(a.bbox.s, Math.min(lat, a.bbox.n)), Math.max(a.bbox.w, Math.min(lon, a.bbox.e))))), name: a.tags.name || '', osm: a.tags._src + (inside ? ' (you are inside)' : ''), decor: catsFor(a.tags, 'way', 'area', opts, lat, lon) });
+      }
+    }
+    for (const p of store.extra.values()) {
+      const d = distM(lat, lon, p.lat, p.lon); if (d > r) continue;
+      if (!out.some((o) => o.d === Math.round(d) && o.name === (p.tags.name || ''))) out.push({ d: Math.round(d), name: p.tags.name || '', osm: 'overpass ' + (p.tags.shop ? 'shop=' + p.tags.shop : 'cuisine=' + p.tags.cuisine), decor: catsFor(p.tags, 'node', 'point', opts, lat, lon).filter((id) => TOPUP_CATS.has(id)) });
+    }
+    return out.sort((x, y) => x.d - y.d);
   }
 
   // ---------------------------------------------------------------------------
@@ -1187,7 +1225,7 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
     rayInside, segCross,
     DATA_Z, tileKeyFor, tileInfo, tilesForBBox, lonToTileX, latToTileY, tileXToLon, tileYToLat,
     decodeMVT, vtileToRecord, poiTags, cuisineQuery, parseCuisine, CUISINE_VALUES,
-    TOPUP_SHOPS, TOPUP_CATS, topupQuery, parseTopup, topupTags, candidateQuery, parseCandidates, tileCandidates,
+    nearbyPlaces, TOPUP_SHOPS, TOPUP_CATS, topupQuery, parseTopup, topupTags, candidateQuery, parseCandidates, tileCandidates,
     FeatureStore, buildCellIndex, detect, isolationGrid, findRegions, rankSpots, nearestSpot, distanceTransform,
     modelVariants, describeModel, predictAt, scoreReading, evaluateModels,
   };
@@ -1722,7 +1760,7 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
     index: null, ig: null, spots: [], heat: null,
     probe: null, probeDet: null, me: null, live: false,
     cal: { lat: null, lon: null, src: null, sel: new Set(), note: '' },
-    calResults: null, isolatable: null, failedTiles: new Set(),
+    calResults: null, calReport: null, isolatable: null, failedTiles: new Set(),
     tab: 'spots',
   };
   function load() { try { return JSON.parse(localStorage.getItem(LS_KEY)) || {}; } catch (e) { return {}; } }
@@ -2412,7 +2450,11 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
     out += `<h3 style="margin-top:16px">Readings (${state.readings.length})</h3>`;
     if (state.readings.length) {
       out += '<table>' + state.readings.slice().reverse().map((r) => `<tr><td class="small">${new Date(r.t).toLocaleDateString()}<br>${r.lat.toFixed(4)}, ${r.lon.toFixed(4)}</td><td class="icons">${r.observed.map((id) => (id === 'roadside' || E.CAT[id] ? ic(id) : '?')).join(' ')}</td><td><button class="btn sm" data-show="${r.id}">Show</button> <button class="btn sm" data-del="${r.id}">✕</button></td></tr>`).join('') + '</table>';
-      out += `<div class="row" style="margin-top:10px"><button class="btn primary" id="calTest">Test cell models against my readings</button></div>`;
+      out += `<div class="row" style="margin-top:10px"><button class="btn primary" id="calTest">Test cell models against my readings</button>
+        <button class="btn" id="calReport">📋 Report for Claude</button></div>`;
+      if (state.calReport) out += `<div class="card"><p class="small" style="margin:0 0 6px">Report ready: tap <b>Copy</b> and paste it into your chat with Claude. It lists your readings, what the tool predicts there, and every mapped place within 200 m.</p>
+        <textarea id="calReportText" readonly>${html(state.calReport)}</textarea>
+        <div class="row"><button class="btn sm primary" id="calReportCopy">Copy</button><a class="btn sm" id="calReportDl" download="pikmin-decor-report.json">Download</a></div></div>`;
     }
     if (state.calResults) out += calResultsHtml();
     out += `<details><summary>Export / import readings</summary>
@@ -2437,11 +2479,14 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
     $('#calGps').onclick = () => locate((pos) => { c.lat = pos.lat; c.lon = pos.lon; c.src = 'gps'; c.acc = pos.acc; setProbe(pos.lat, pos.lon, false); frame(pos.lat, pos.lon, Math.max(map.zoom, 17)); renderCalibrate(); });
     $('#calSave').onclick = () => {
       state.readings.push({ id: Date.now(), t: new Date().toISOString(), lat: +c.lat.toFixed(7), lon: +c.lon.toFixed(7), src: c.src, acc: c.acc || null, observed: [...c.sel], note: c.note || '' });
-      c.sel = new Set(); c.note = ''; state.calResults = null; persist(); toast('Reading saved'); renderCalibrate();
+      c.sel = new Set(); c.note = ''; state.calResults = null; state.calReport = null; persist(); toast('Reading saved'); renderCalibrate();
     };
     el.querySelectorAll('[data-del]').forEach((b) => b.onclick = () => { state.readings = state.readings.filter((r) => String(r.id) !== b.dataset.del); state.calResults = null; persist(); renderCalibrate(); });
     el.querySelectorAll('[data-show]').forEach((b) => b.onclick = () => { const r = state.readings.find((x) => String(x.id) === b.dataset.show); frame(r.lat, r.lon, 17.5); setProbe(r.lat, r.lon, false); });
     const t = $('#calTest'); if (t) t.onclick = testModels;
+    const rp = $('#calReport'); if (rp) rp.onclick = buildReport;
+    const rc = $('#calReportCopy'); if (rc) rc.onclick = () => copyText(state.calReport);
+    try { const dl = $('#calReportDl'); if (dl) dl.href = URL.createObjectURL(new Blob([state.calReport], { type: 'application/json' })); } catch (e) { /* */ }
     $('#calCopy').onclick = () => copyText($('#calExport').value);
     try { $('#calDl').href = URL.createObjectURL(new Blob([exportJson()], { type: 'application/json' })); } catch (e) { /* */ }
     $('#calImportBtn').onclick = () => {
@@ -2466,6 +2511,46 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
   }
   function exportJson() {
     return JSON.stringify({ app: 'pikmin-decor-finder', version: APP_VERSION, exported: new Date().toISOString(), model: state.opts, mapData: 'OpenFreeMap ' + (vt.version || '?'), readings: state.readings }, null, 1);
+  }
+  async function buildReport() {
+    const btn = $('#calReport'); btn.disabled = true;
+    const say = (m) => { btn.textContent = m; };
+    try {
+      const keys = new Set();
+      for (const r of state.readings) E.tilesForBBox(E.expandBBox({ s: r.lat, n: r.lat, w: r.lon, e: r.lon }, 320)).forEach((k) => keys.add(k));
+      say('Loading map data…');
+      await ensureTiles([...keys]);
+      if (state.settings.cuisine !== 'never') {
+        cuisineQ.stopped = false; cuisineQ.failures = 0;
+        queueCuisine([...keys]);
+        const t0 = Date.now();
+        while ([...keys].some((k) => state.store.has(k) && !state.store.hasTopup(k)) && !cuisineQ.stopped && Date.now() - t0 < 120000) {
+          const left = [...keys].filter((k) => !state.store.hasTopup(k)).length;
+          say(`Loading extra data… ${left} left`);
+          await new Promise((r) => setTimeout(r, 1000));
+        }
+      }
+      say('Scoring models…');
+      await new Promise((r) => setTimeout(r, 30));
+      const ranking = E.evaluateModels(state.store, state.readings, E.modelVariants(state.opts));
+      const extraOk = [...keys].every((k) => state.store.hasTopup(k));
+      const report = {
+        app: 'pikmin-decor-finder', version: APP_VERSION, engine: E.ENGINE_VERSION, made: new Date().toISOString(),
+        mapData: 'OpenFreeMap ' + (vt.version || '?'), extraLookups: extraOk ? 'loaded' : (state.settings.cuisine === 'never' ? 'off' : 'incomplete (server busy)'),
+        model: state.opts,
+        readings: state.readings.map((r) => {
+          const pred = E.predictAt(state.store, r.lat, r.lon, state.opts);
+          const sc = E.scoreReading(pred, r.observed);
+          return { lat: r.lat, lon: r.lon, note: r.note || undefined, observed: r.observed, predicted: pred, gameOnly: sc.missing, toolOnly: sc.extra,
+            nearby: E.nearbyPlaces(state.store, r.lat, r.lon, 200, state.opts).slice(0, 80).map((x) => `${x.d}m ${x.name || '(no name)'} [${x.osm}] -> ${x.decor.join(',') || '-'}`) };
+        }),
+        ranking: ranking.slice(0, 8).map((x) => ({ score: Math.round(x.score * 100), exact: `${x.exact}/${x.n}`, model: x.label })),
+      };
+      state.calReport = JSON.stringify(report, null, 1);
+    } catch (e) {
+      toast('Report failed: ' + (e.message || e));
+    }
+    renderCalibrate();
   }
   async function testModels() {
     const btn = $('#calTest'); btn.disabled = true; btn.textContent = 'Loading map data…';

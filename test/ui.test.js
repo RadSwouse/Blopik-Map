@@ -177,6 +177,20 @@ const HTML = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
     const fallbackPin = await page.evaluate(() => window.PBApp.state.searchPin);
     const search = { searchJump, overlayClosed: afterPick.hidden, coordJump, fallbackOk: !!fallbackPin, geoCalls: Object.assign({}, geoCalls) };
 
+    // calibration report: import two readings via the Import box, build report
+    await page.click('#tabs button[data-tab="calibrate"]');
+    await page.evaluate(() => { const d = document.querySelector('#p-calibrate details'); if (d) d.open = true; });
+    const [r1a, r1o] = F.P(-245, -115), [r2a, r2o] = F.P(150, 200);
+    await page.fill('#calImport', JSON.stringify({ readings: [
+      { id: 101, lat: r1a, lon: r1o, observed: ['restaurant', 'sushi', 'appliances', 'burger', 'bus_stop'] },
+      { id: 102, lat: r2a, lon: r2o, observed: ['park', 'cafe', 'sweetshop'] }] }));
+    await page.click('#calImportBtn');
+    await page.click('#calReport');
+    await page.waitForSelector('#calReportText', { timeout: 120000 });
+    const report = JSON.parse(await page.inputValue('#calReportText'));
+    await page.screenshot({ path: `${OUT}/${vp.name}-10-report.png` });
+    const rep = { readings: report.readings.length, r1near: report.readings.find((r) => r.lat === r1a).nearby.slice(0, 4), r1pred: report.readings.find((r) => r.lat === r1a).predicted, extra: report.extraLookups, top: report.ranking[0] };
+
     // settings tab renders; switch grid → re-analysis without errors
     await page.click('#tabs button[data-tab="settings"]');
     await page.selectOption('#sGrid', 's2-18');
@@ -188,7 +202,7 @@ const HTML = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
     await page.waitForTimeout(700);
     const zoomMsg = await page.textContent('#status');
 
-    results.push({ vp: vp.name, tileCalls, overpassCalls, spots: spots.slice(0, 4), badge, det2, calTop, nearest, sushiWait, deepResult, search, zoomMsg, errors: errors.filter((e) => !/429/.test(e)) });
+    results.push({ vp: vp.name, tileCalls, overpassCalls, spots: spots.slice(0, 4), badge, det2, calTop, nearest, sushiWait, deepResult, search, rep, zoomMsg, errors: errors.filter((e) => !/429/.test(e)) });
     await ctx.close();
   }
   await browser.close();

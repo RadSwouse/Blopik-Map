@@ -237,6 +237,16 @@ test('deep-search candidates: one query, nearest first, top-up only for missing 
   const tc = E.tileCandidates(E.vtileToRecord(E.decodeMVT(new Uint8Array(F.encodeTile(14, x, y))), x, y), 'appliances');
   assert(tc.some((p) => p.name === 'Gadget Hut'));
 });
+test('nearbyPlaces lists decor and non-decor places with distances', () => {
+  const near = E.nearbyPlaces(store, ...F.P(-245, -115), 320);
+  const names = near.map((x) => x.name);
+  assert(names.includes('Phone Fix') && names.includes('Sushi Go') && names.includes('Burger Hut'), names.join(','));
+  const sushiOverpass = near.find((x) => x.osm.startsWith('overpass') && x.name === 'Sushi Go');
+  assert(sushiOverpass && sushiOverpass.decor.includes('sushi'), JSON.stringify(sushiOverpass));
+  const lake = near.find((x) => /water:lake/.test(x.osm));
+  assert(lake && lake.decor.includes('waterside'));
+  for (let i = 1; i < near.length; i++) assert(near[i - 1].d <= near[i].d, 'sorted');
+});
 test('store.prune keeps protected tiles', () => {
   const st = new E.FeatureStore();
   for (let i = 0; i < 10; i++) st.addTile({ key: i + '/0', points: [], areas: [], lines: [] });
