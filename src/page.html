@@ -95,6 +95,12 @@ td,th{border-bottom:1px solid var(--line);padding:6px 4px;text-align:left;vertic
 .dt span:first-child{font-size:26px;width:46px;height:46px;border-radius:50%;background:var(--chip);display:grid;place-items:center;border:2px solid transparent}
 .dt.t span:first-child{border-color:var(--green);background:#dcfce7}
 .dt.hid{opacity:.45}
+.spinner{width:16px;height:16px;border:2.5px solid var(--green);border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite;flex:none}
+.jobcard{border-color:#86efac;background:#f7fef9}
+.bar{height:7px;background:#e5ece8;border-radius:4px;overflow:hidden;margin:8px 0 4px}
+.bar i{display:block;height:100%;background:var(--green);border-radius:4px;transition:width .25s}
+.bar.ind i{width:30%!important;animation:slide 1.3s ease-in-out infinite}
+@keyframes slide{0%{transform:translateX(-110%)}100%{transform:translateX(340%)}}
 details summary{cursor:pointer;font-weight:600;margin:8px 0}
 img.di{width:1.2em;height:1.2em;object-fit:contain;vertical-align:-0.25em;display:inline-block}
 .dt span:first-child img.di{width:28px;height:28px;vertical-align:middle}

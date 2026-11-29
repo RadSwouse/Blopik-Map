@@ -4,7 +4,7 @@
 (function (root) {
   'use strict';
 
-  const ENGINE_VERSION = '2.4.0';
+  const ENGINE_VERSION = '2.5.0';
   const DEG = Math.PI / 180;
   const R_EARTH = 6371008.8;
   const M_PER_DEG_LAT = R_EARTH * DEG; // ~111195 m
@@ -27,7 +27,8 @@
   const CATEGORIES = [
     cat('restaurant', 'Restaurant', '🍽️', 'point', ['amenity=restaurant'], { generic: true }),
     cat('cafe', 'Café', '☕', 'point', ['amenity=cafe']),
-    cat('sweetshop', 'Sweetshop', '🍩', 'point', ['shop=pastry', 'shop=chocolate', 'shop=confectionery']), // chocolate: confirmed by a reading next to Fannie May
+    // chocolate: shown 4 m from Fannie May; ice cream: shown 60 m from Kimmer's Ice Cream (Wheaton readings, Nov 2026)
+    cat('sweetshop', 'Sweetshop', '🍩', 'point', ['shop=pastry', 'shop=chocolate', 'shop=confectionery', 'amenity=ice_cream', 'shop=ice_cream']),
     cat('cinema', 'Movie Theater', '🍿', 'point', ['amenity=cinema']),
     cat('pharmacy', 'Pharmacy', '🪥', 'point', ['amenity=pharmacy']),
     cat('zoo', 'Zoo', '🦁', 'area', ['tourism=zoo']),
@@ -38,7 +39,10 @@
     cat('airport', 'Airport', '✈️', 'area', ['aeroway=aerodrome']),
     cat('station', 'Station', '🚆', 'point', ['railway=station', 'building=train_station']),
     cat('beach', 'Beach', '🐚', 'area', ['natural=beach']),
-    cat('burger', 'Burger Place', '🍔', 'point', ['amenity=fast_food'], { generic: true }),
+    // Not all fast food: no Burger icon 15 m from a juice bar or 47 m from a Subway, but shown near a McDonald's.
+    // OpenFreeMap has no cuisine tag, so well-known burger chains are matched by name as well.
+    cat('burger', 'Burger Place', '🍔', 'point', [], { cuisine: ['burger'],
+      nameRe: /mcdonald|burger|wendy'?s|five guys|culver'?s|sonic drive|white castle|carl'?s jr|hardee'?s|whataburger|smashburger|shake shack|in-n-out|jack in the box|\ba&w\b|freddy'?s|steak ?n ?shake|checkers|rally'?s|krystal|red robin|fatburger|wahlburgers|mos burger|lotteria|freshness burger|hungry jack|harvey'?s|carl'?s/i }),
     cat('corner_store', 'Corner Store', '🏪', 'point', ['shop=convenience']),
     cat('supermarket', 'Supermarket', '🍌', 'point', ['shop=supermarket']),
     cat('bakery', 'Bakery', '🥖', 'point', ['shop=bakery']),
@@ -71,6 +75,8 @@
   const HYPOTHESES = {
     beauty_hair: { label: 'nail/beauty salons count as Hair Salon', cat: 'hair_salon', tags: [['shop', 'beauty']] },
     fastfood_restaurant: { label: 'fast food also counts as Restaurant', cat: 'restaurant', tags: [['amenity', 'fast_food']] },
+    jewelry_clothes: { label: 'jewellery shops count as Clothes Store', cat: 'clothes', tags: [['shop', 'jewelry']] },
+    fastfood_burger: { label: 'all fast food counts as Burger Place (Pikipedia rule)', cat: 'burger', tags: [['amenity', 'fast_food']] },
   };
   CATEGORIES.forEach((c, i) => {
     c.index = i;
@@ -125,6 +131,7 @@
   }
   function catMatches(c, tags, cuis) {
     for (const [k, v] of c.tags) if (tags[k] === v) return true;
+    if (c.nameRe && (tags.amenity === 'fast_food' || tags.amenity === 'restaurant') && tags.name && c.nameRe.test(tags.name)) return true;
     if (c.cuisine.length && cuis.length) for (const v of c.cuisine) if (cuis.includes(v)) return true;
     return false;
   }
@@ -608,6 +615,18 @@
   // Back-compat names used by older tests/UI
   const cuisineQuery = topupQuery, parseCuisine = parseTopup;
 
+  /** One request covering the tags OpenFreeMap lacks around several points (for reports). */
+  function topupAroundQuery(points, radiusM) {
+    const parts = [];
+    for (const p of points) {
+      const a = `(around:${Math.round(radiusM)},${p.lat.toFixed(6)},${p.lon.toFixed(6)})`;
+      parts.push(`nwr["cuisine"~"${CUISINE_VALUES.join('|')}"]${a};`, `nwr["shop"~"^(${TOPUP_SHOPS.join('|')})$"]${a};`);
+    }
+    return `[out:json][timeout:25];(${parts.join('')});out tags center qt;`;
+  }
+  function parseTopupAround(json) {
+    return elementsToPoints(json, 'tu:').map((p) => Object.assign(p, { tags: topupTags(p.tags), topup: true }));
+  }
   /** One Overpass query listing every place of a point decor type around a spot. */
   function candidateQuery(target, lat, lon, radiusM) {
     const c = CAT[target];
@@ -1064,16 +1083,15 @@
   // ---------------------------------------------------------------------------
   // Calibration: compare logged detector readings with model variants
   // ---------------------------------------------------------------------------
-  /** Model variants for calibration: cell grid × area rule × detector reach × tag hypotheses. */
+  /** Model variants for calibration: cell grid × detector reach × tag hypotheses
+   *  (area rule fixed to 'overlap': readings disproved 'centre inside'). */
   function modelVariants(base) {
-    const hyps = Object.keys(HYPOTHESES);
     const subsets = [[]];
-    for (const h of hyps) for (const sub of subsets.slice()) subsets.push(sub.concat(h));
+    for (const h of Object.keys(HYPOTHESES)) for (const sub of subsets.slice()) subsets.push(sub.concat(h));
     const out = [];
-    for (const grid of Object.keys(GRID_LABELS)) for (const areaRule of ['center', 'overlap'])
-      for (const radius of [100, 125, 150]) for (const hypotheses of subsets) {
-        out.push(Object.assign({}, base, { grid, areaRule, radius, hypotheses }));
-      }
+    for (const grid of Object.keys(GRID_LABELS)) for (const radius of [100, 125, 150]) for (const hypotheses of subsets) {
+      out.push(Object.assign({}, base, { grid, areaRule: 'overlap', radius, hypotheses }));
+    }
     return out;
   }
   function describeModel(o) {
@@ -1096,22 +1114,61 @@
     const uni = new Set([...P, ...O]).size;
     return { jaccard: uni ? inter / uni : 1, exact: inter === P.size && inter === O.size, missing: [...O].filter((x) => !P.has(x)), extra: [...P].filter((x) => !O.has(x)) };
   }
-  function evaluateModels(store, readings, variants) {
-    const res = [];
-    for (const v of variants) {
-      let sum = 0, exact = 0;
-      const details = [];
+  function* evaluateSteps(store, readings, variants) {
+    // Variants that differ only in reach share one cell index per reading.
+    const groups = new Map();
+    variants.forEach((v, i) => {
+      const o = Object.assign({}, DEFAULT_OPTS, v);
+      const k = JSON.stringify([o.grid, o.areaRule, o.cuisineMode, o.bridgeMode, o.maxShown, (o.hypotheses || []).slice().sort()]);
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push([i, o]);
+    });
+    const acc = variants.map(() => ({ sum: 0, exact: 0, details: [] }));
+    const total = groups.size * Math.max(1, readings.length);
+    let step = 0;
+    for (const list of groups.values()) {
+      const maxR = Math.max(...list.map(([, o]) => o.radius));
+      const base = Object.assign({}, list[0][1], { radius: maxR });
+      const g = getGrid(base.grid);
       for (const r of readings) {
-        const pred = predictAt(store, r.lat, r.lon, v);
-        const s = scoreReading(pred, r.observed);
-        sum += s.jaccard; if (s.exact) exact++;
-        details.push({ id: r.id, pred, missing: s.missing, extra: s.extra });
+        const idx = buildCellIndex(store, expandBBox({ s: r.lat, n: r.lat, w: r.lon, e: r.lon }, maxR + g.edge), base);
+        for (const [i, o] of list) {
+          const d = detect(Object.assign({}, idx, { opts: o }), r.lat, r.lon);
+          const pred = d.roadside ? ['roadside'] : d.shown;
+          const sc = scoreReading(pred, r.observed);
+          acc[i].sum += sc.jaccard; if (sc.exact) acc[i].exact++;
+          acc[i].details.push({ id: r.id, pred, missing: sc.missing, extra: sc.extra });
+        }
+        yield ++step / total;
       }
-      res.push({ opts: v, label: describeModel(v), score: readings.length ? sum / readings.length : 0, exact, n: readings.length, details });
     }
+    const res = variants.map((v, i) => ({ opts: v, label: describeModel(v), score: readings.length ? acc[i].sum / readings.length : 0, exact: acc[i].exact, n: readings.length, details: acc[i].details }));
     res.sort((a, b) => b.score - a.score || b.exact - a.exact);
     return res;
   }
+  function sameModel(a, b) {
+    const A = Object.assign({}, DEFAULT_OPTS, a), B = Object.assign({}, DEFAULT_OPTS, b);
+    return A.grid === B.grid && A.areaRule === B.areaRule && A.radius === B.radius && A.cuisineMode === B.cuisineMode &&
+      A.bridgeMode === B.bridgeMode && A.maxShown === B.maxShown && JSON.stringify((A.hypotheses || []).slice().sort()) === JSON.stringify((B.hypotheses || []).slice().sort());
+  }
+  function evaluateModels(store, readings, variants) {
+    const it = evaluateSteps(store, readings, variants);
+    for (;;) { const n = it.next(); if (n.done) return n.value; }
+  }
+  /** Same as evaluateModels but yields to the browser between steps so the page
+   *  stays responsive. onProgress(fraction 0..1); isCancelled() stops early (returns null). */
+  async function evaluateModelsAsync(store, readings, variants, onProgress, isCancelled) {
+    const it = evaluateSteps(store, readings, variants);
+    let last = Date.now();
+    for (;;) {
+      const n = it.next();
+      if (n.done) return n.value;
+      if (onProgress) onProgress(n.value);
+      if (Date.now() - last > 40) { await new Promise((r) => setTimeout(r, 0)); last = Date.now(); }
+      if (isCancelled && isCancelled()) return null;
+    }
+  }
+
 
   const api = {
     ENGINE_VERSION, CATEGORIES, CAT, ROADSIDE, DEFAULT_OPTS, GRID_LABELS,
@@ -1122,7 +1179,7 @@
     decodeMVT, vtileToRecord, poiTags, cuisineQuery, parseCuisine, CUISINE_VALUES,
     nearbyPlaces, HYPOTHESES, TOPUP_SHOPS, TOPUP_CATS, topupQuery, parseTopup, topupTags, candidateQuery, parseCandidates, tileCandidates,
     FeatureStore, buildCellIndex, detect, isolationGrid, findRegions, rankSpots, nearestSpot, distanceTransform,
-    modelVariants, describeModel, predictAt, scoreReading, evaluateModels,
+    modelVariants, describeModel, predictAt, scoreReading, evaluateModels, evaluateModelsAsync, topupAroundQuery, parseTopupAround,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PBEngine = api;

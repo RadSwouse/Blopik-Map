@@ -95,6 +95,12 @@ td,th{border-bottom:1px solid var(--line);padding:6px 4px;text-align:left;vertic
 .dt span:first-child{font-size:26px;width:46px;height:46px;border-radius:50%;background:var(--chip);display:grid;place-items:center;border:2px solid transparent}
 .dt.t span:first-child{border-color:var(--green);background:#dcfce7}
 .dt.hid{opacity:.45}
+.spinner{width:16px;height:16px;border:2.5px solid var(--green);border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite;flex:none}
+.jobcard{border-color:#86efac;background:#f7fef9}
+.bar{height:7px;background:#e5ece8;border-radius:4px;overflow:hidden;margin:8px 0 4px}
+.bar i{display:block;height:100%;background:var(--green);border-radius:4px;transition:width .25s}
+.bar.ind i{width:30%!important;animation:slide 1.3s ease-in-out infinite}
+@keyframes slide{0%{transform:translateX(-110%)}100%{transform:translateX(340%)}}
 details summary{cursor:pointer;font-weight:600;margin:8px 0}
 img.di{width:1.2em;height:1.2em;object-fit:contain;vertical-align:-0.25em;display:inline-block}
 .dt span:first-child img.di{width:28px;height:28px;vertical-align:middle}
@@ -163,7 +169,7 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
 (function (root) {
   'use strict';
 
-  const ENGINE_VERSION = '2.4.0';
+  const ENGINE_VERSION = '2.5.0';
   const DEG = Math.PI / 180;
   const R_EARTH = 6371008.8;
   const M_PER_DEG_LAT = R_EARTH * DEG; // ~111195 m
@@ -186,7 +192,8 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
   const CATEGORIES = [
     cat('restaurant', 'Restaurant', '🍽️', 'point', ['amenity=restaurant'], { generic: true }),
     cat('cafe', 'Café', '☕', 'point', ['amenity=cafe']),
-    cat('sweetshop', 'Sweetshop', '🍩', 'point', ['shop=pastry', 'shop=chocolate', 'shop=confectionery']), // chocolate: confirmed by a reading next to Fannie May
+    // chocolate: shown 4 m from Fannie May; ice cream: shown 60 m from Kimmer's Ice Cream (Wheaton readings, Nov 2026)
+    cat('sweetshop', 'Sweetshop', '🍩', 'point', ['shop=pastry', 'shop=chocolate', 'shop=confectionery', 'amenity=ice_cream', 'shop=ice_cream']),
     cat('cinema', 'Movie Theater', '🍿', 'point', ['amenity=cinema']),
     cat('pharmacy', 'Pharmacy', '🪥', 'point', ['amenity=pharmacy']),
     cat('zoo', 'Zoo', '🦁', 'area', ['tourism=zoo']),
@@ -197,7 +204,10 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
     cat('airport', 'Airport', '✈️', 'area', ['aeroway=aerodrome']),
     cat('station', 'Station', '🚆', 'point', ['railway=station', 'building=train_station']),
     cat('beach', 'Beach', '🐚', 'area', ['natural=beach']),
-    cat('burger', 'Burger Place', '🍔', 'point', ['amenity=fast_food'], { generic: true }),
+    // Not all fast food: no Burger icon 15 m from a juice bar or 47 m from a Subway, but shown near a McDonald's.
+    // OpenFreeMap has no cuisine tag, so well-known burger chains are matched by name as well.
+    cat('burger', 'Burger Place', '🍔', 'point', [], { cuisine: ['burger'],
+      nameRe: /mcdonald|burger|wendy'?s|five guys|culver'?s|sonic drive|white castle|carl'?s jr|hardee'?s|whataburger|smashburger|shake shack|in-n-out|jack in the box|\ba&w\b|freddy'?s|steak ?n ?shake|checkers|rally'?s|krystal|red robin|fatburger|wahlburgers|mos burger|lotteria|freshness burger|hungry jack|harvey'?s|carl'?s/i }),
     cat('corner_store', 'Corner Store', '🏪', 'point', ['shop=convenience']),
     cat('supermarket', 'Supermarket', '🍌', 'point', ['shop=supermarket']),
     cat('bakery', 'Bakery', '🥖', 'point', ['shop=bakery']),
@@ -230,6 +240,8 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
   const HYPOTHESES = {
     beauty_hair: { label: 'nail/beauty salons count as Hair Salon', cat: 'hair_salon', tags: [['shop', 'beauty']] },
     fastfood_restaurant: { label: 'fast food also counts as Restaurant', cat: 'restaurant', tags: [['amenity', 'fast_food']] },
+    jewelry_clothes: { label: 'jewellery shops count as Clothes Store', cat: 'clothes', tags: [['shop', 'jewelry']] },
+    fastfood_burger: { label: 'all fast food counts as Burger Place (Pikipedia rule)', cat: 'burger', tags: [['amenity', 'fast_food']] },
   };
   CATEGORIES.forEach((c, i) => {
     c.index = i;
@@ -284,6 +296,7 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
   }
   function catMatches(c, tags, cuis) {
     for (const [k, v] of c.tags) if (tags[k] === v) return true;
+    if (c.nameRe && (tags.amenity === 'fast_food' || tags.amenity === 'restaurant') && tags.name && c.nameRe.test(tags.name)) return true;
     if (c.cuisine.length && cuis.length) for (const v of c.cuisine) if (cuis.includes(v)) return true;
     return false;
   }
@@ -767,6 +780,18 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
   // Back-compat names used by older tests/UI
   const cuisineQuery = topupQuery, parseCuisine = parseTopup;
 
+  /** One request covering the tags OpenFreeMap lacks around several points (for reports). */
+  function topupAroundQuery(points, radiusM) {
+    const parts = [];
+    for (const p of points) {
+      const a = `(around:${Math.round(radiusM)},${p.lat.toFixed(6)},${p.lon.toFixed(6)})`;
+      parts.push(`nwr["cuisine"~"${CUISINE_VALUES.join('|')}"]${a};`, `nwr["shop"~"^(${TOPUP_SHOPS.join('|')})$"]${a};`);
+    }
+    return `[out:json][timeout:25];(${parts.join('')});out tags center qt;`;
+  }
+  function parseTopupAround(json) {
+    return elementsToPoints(json, 'tu:').map((p) => Object.assign(p, { tags: topupTags(p.tags), topup: true }));
+  }
   /** One Overpass query listing every place of a point decor type around a spot. */
   function candidateQuery(target, lat, lon, radiusM) {
     const c = CAT[target];
@@ -1223,16 +1248,15 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
   // ---------------------------------------------------------------------------
   // Calibration: compare logged detector readings with model variants
   // ---------------------------------------------------------------------------
-  /** Model variants for calibration: cell grid × area rule × detector reach × tag hypotheses. */
+  /** Model variants for calibration: cell grid × detector reach × tag hypotheses
+   *  (area rule fixed to 'overlap': readings disproved 'centre inside'). */
   function modelVariants(base) {
-    const hyps = Object.keys(HYPOTHESES);
     const subsets = [[]];
-    for (const h of hyps) for (const sub of subsets.slice()) subsets.push(sub.concat(h));
+    for (const h of Object.keys(HYPOTHESES)) for (const sub of subsets.slice()) subsets.push(sub.concat(h));
     const out = [];
-    for (const grid of Object.keys(GRID_LABELS)) for (const areaRule of ['center', 'overlap'])
-      for (const radius of [100, 125, 150]) for (const hypotheses of subsets) {
-        out.push(Object.assign({}, base, { grid, areaRule, radius, hypotheses }));
-      }
+    for (const grid of Object.keys(GRID_LABELS)) for (const radius of [100, 125, 150]) for (const hypotheses of subsets) {
+      out.push(Object.assign({}, base, { grid, areaRule: 'overlap', radius, hypotheses }));
+    }
     return out;
   }
   function describeModel(o) {
@@ -1255,22 +1279,61 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
     const uni = new Set([...P, ...O]).size;
     return { jaccard: uni ? inter / uni : 1, exact: inter === P.size && inter === O.size, missing: [...O].filter((x) => !P.has(x)), extra: [...P].filter((x) => !O.has(x)) };
   }
-  function evaluateModels(store, readings, variants) {
-    const res = [];
-    for (const v of variants) {
-      let sum = 0, exact = 0;
-      const details = [];
+  function* evaluateSteps(store, readings, variants) {
+    // Variants that differ only in reach share one cell index per reading.
+    const groups = new Map();
+    variants.forEach((v, i) => {
+      const o = Object.assign({}, DEFAULT_OPTS, v);
+      const k = JSON.stringify([o.grid, o.areaRule, o.cuisineMode, o.bridgeMode, o.maxShown, (o.hypotheses || []).slice().sort()]);
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push([i, o]);
+    });
+    const acc = variants.map(() => ({ sum: 0, exact: 0, details: [] }));
+    const total = groups.size * Math.max(1, readings.length);
+    let step = 0;
+    for (const list of groups.values()) {
+      const maxR = Math.max(...list.map(([, o]) => o.radius));
+      const base = Object.assign({}, list[0][1], { radius: maxR });
+      const g = getGrid(base.grid);
       for (const r of readings) {
-        const pred = predictAt(store, r.lat, r.lon, v);
-        const s = scoreReading(pred, r.observed);
-        sum += s.jaccard; if (s.exact) exact++;
-        details.push({ id: r.id, pred, missing: s.missing, extra: s.extra });
+        const idx = buildCellIndex(store, expandBBox({ s: r.lat, n: r.lat, w: r.lon, e: r.lon }, maxR + g.edge), base);
+        for (const [i, o] of list) {
+          const d = detect(Object.assign({}, idx, { opts: o }), r.lat, r.lon);
+          const pred = d.roadside ? ['roadside'] : d.shown;
+          const sc = scoreReading(pred, r.observed);
+          acc[i].sum += sc.jaccard; if (sc.exact) acc[i].exact++;
+          acc[i].details.push({ id: r.id, pred, missing: sc.missing, extra: sc.extra });
+        }
+        yield ++step / total;
       }
-      res.push({ opts: v, label: describeModel(v), score: readings.length ? sum / readings.length : 0, exact, n: readings.length, details });
     }
+    const res = variants.map((v, i) => ({ opts: v, label: describeModel(v), score: readings.length ? acc[i].sum / readings.length : 0, exact: acc[i].exact, n: readings.length, details: acc[i].details }));
     res.sort((a, b) => b.score - a.score || b.exact - a.exact);
     return res;
   }
+  function sameModel(a, b) {
+    const A = Object.assign({}, DEFAULT_OPTS, a), B = Object.assign({}, DEFAULT_OPTS, b);
+    return A.grid === B.grid && A.areaRule === B.areaRule && A.radius === B.radius && A.cuisineMode === B.cuisineMode &&
+      A.bridgeMode === B.bridgeMode && A.maxShown === B.maxShown && JSON.stringify((A.hypotheses || []).slice().sort()) === JSON.stringify((B.hypotheses || []).slice().sort());
+  }
+  function evaluateModels(store, readings, variants) {
+    const it = evaluateSteps(store, readings, variants);
+    for (;;) { const n = it.next(); if (n.done) return n.value; }
+  }
+  /** Same as evaluateModels but yields to the browser between steps so the page
+   *  stays responsive. onProgress(fraction 0..1); isCancelled() stops early (returns null). */
+  async function evaluateModelsAsync(store, readings, variants, onProgress, isCancelled) {
+    const it = evaluateSteps(store, readings, variants);
+    let last = Date.now();
+    for (;;) {
+      const n = it.next();
+      if (n.done) return n.value;
+      if (onProgress) onProgress(n.value);
+      if (Date.now() - last > 40) { await new Promise((r) => setTimeout(r, 0)); last = Date.now(); }
+      if (isCancelled && isCancelled()) return null;
+    }
+  }
+
 
   const api = {
     ENGINE_VERSION, CATEGORIES, CAT, ROADSIDE, DEFAULT_OPTS, GRID_LABELS,
@@ -1281,7 +1344,7 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
     decodeMVT, vtileToRecord, poiTags, cuisineQuery, parseCuisine, CUISINE_VALUES,
     nearbyPlaces, HYPOTHESES, TOPUP_SHOPS, TOPUP_CATS, topupQuery, parseTopup, topupTags, candidateQuery, parseCandidates, tileCandidates,
     FeatureStore, buildCellIndex, detect, isolationGrid, findRegions, rankSpots, nearestSpot, distanceTransform,
-    modelVariants, describeModel, predictAt, scoreReading, evaluateModels,
+    modelVariants, describeModel, predictAt, scoreReading, evaluateModels, evaluateModelsAsync, topupAroundQuery, parseTopupAround,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PBEngine = api;
@@ -1819,7 +1882,7 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
     index: null, ig: null, spots: [], heat: null,
     probe: null, probeDet: null, me: null, live: false,
     cal: { lat: null, lon: null, src: null, sel: new Set(), note: '' },
-    calResults: null, calReport: null, isolatable: null, failedTiles: new Set(),
+    calResults: null, calReport: null, calJob: null, isolatable: null, failedTiles: new Set(),
     tab: 'spots',
   };
   function load() { try { return JSON.parse(localStorage.getItem(LS_KEY)) || {}; } catch (e) { return {}; } }
@@ -2512,8 +2575,10 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
     out += `<h3 style="margin-top:16px">Readings (${state.readings.length})</h3>`;
     if (state.readings.length) {
       out += '<table>' + state.readings.slice().reverse().map((r) => `<tr><td class="small">${new Date(r.t).toLocaleDateString()}<br>${r.lat.toFixed(4)}, ${r.lon.toFixed(4)}</td><td class="icons">${r.observed.map((id) => (id === 'roadside' || E.CAT[id] ? ic(id) : '?')).join(' ')}</td><td><button class="btn sm" data-show="${r.id}">Show</button> <button class="btn sm" data-del="${r.id}">✕</button></td></tr>`).join('') + '</table>';
-      out += `<div class="row" style="margin-top:10px"><button class="btn primary" id="calTest">Test cell models against my readings</button>
-        <button class="btn" id="calReport">📋 Report for Claude</button></div>`;
+      const busy = !!state.calJob;
+      out += `<div class="row" style="margin-top:10px"><button class="btn primary" id="calTest" ${busy ? 'disabled' : ''}>Test cell models against my readings</button>
+        <button class="btn" id="calReport" ${busy ? 'disabled' : ''}>📋 Report for Claude</button></div>`;
+      if (busy) out += jobCardHtml();
       if (state.calReport) out += `<div class="card"><p class="small" style="margin:0 0 6px">Report ready: tap <b>Copy</b> and paste it into your chat with Claude. It lists your readings, what the tool predicts there, and every mapped place within 200 m.</p>
         <textarea id="calReportText" readonly>${html(state.calReport)}</textarea>
         <div class="row"><button class="btn sm primary" id="calReportCopy">Copy</button><a class="btn sm" id="calReportDl" download="pikmin-decor-report.json">Download</a></div></div>`;
@@ -2558,8 +2623,9 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
     };
     el.querySelectorAll('[data-del]').forEach((b) => b.onclick = () => { state.readings = state.readings.filter((r) => String(r.id) !== b.dataset.del); state.calResults = null; persist(); renderCalibrate(); });
     el.querySelectorAll('[data-show]').forEach((b) => b.onclick = () => { const r = state.readings.find((x) => String(x.id) === b.dataset.show); frame(r.lat, r.lon, 17.5); setProbe(r.lat, r.lon, false); });
-    const t = $('#calTest'); if (t) t.onclick = testModels;
-    const rp = $('#calReport'); if (rp) rp.onclick = buildReport;
+    const t = $('#calTest'); if (t) t.onclick = () => runCalJob('test');
+    const rp = $('#calReport'); if (rp) rp.onclick = () => runCalJob('report');
+    bindJobCard();
     const rc = $('#calReportCopy'); if (rc) rc.onclick = () => copyText(state.calReport);
     try { const dl = $('#calReportDl'); if (dl) dl.href = URL.createObjectURL(new Blob([state.calReport], { type: 'application/json' })); } catch (e) { /* */ }
     $('#calCopy').onclick = () => copyText($('#calExport').value);
@@ -2587,62 +2653,106 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
   function exportJson() {
     return JSON.stringify({ app: 'pikmin-decor-finder', version: APP_VERSION, exported: new Date().toISOString(), model: state.opts, mapData: 'OpenFreeMap ' + (vt.version || '?'), readings: state.readings }, null, 1);
   }
-  async function buildReport() {
-    const btn = $('#calReport'); btn.disabled = true;
-    const say = (m) => { btn.textContent = m; };
+  // ---- long calibration jobs (Test models / Report for Claude) with live progress ----
+  function jobCardHtml() {
+    const j = state.calJob;
+    return `<div class="card jobcard" id="jobCard" aria-live="polite">
+      <div class="row" style="flex-wrap:nowrap"><span class="spinner" aria-hidden="true"></span>
+        <b id="jobStage" style="flex:1;font-size:14px;line-height:1.3">${html(j.stage)}</b><span class="muted small" id="jobTime">0 s</span></div>
+      <div class="bar ${j.pct == null ? 'ind' : ''}" id="jobBarWrap"><i id="jobBar" style="width:${j.pct == null ? 30 : Math.round(j.pct * 100)}%"></i></div>
+      <div class="muted small" id="jobNote">${html(j.note || '')}</div>
+      <div class="row" style="margin-top:6px"><button class="btn sm" id="jobSkip" ${j.canSkip ? '' : 'hidden'}>Skip extra data</button>
+        <button class="btn sm" id="jobCancel">Cancel</button></div></div>`;
+  }
+  function bindJobCard() {
+    const j = state.calJob; if (!j) return;
+    const sk = $('#jobSkip'); if (sk) sk.onclick = () => { j.skip = true; if (j.onSkip) j.onSkip(); };
+    const cc = $('#jobCancel'); if (cc) cc.onclick = () => { j.cancelled = true; if (j.onSkip) j.onSkip(); };
+  }
+  /** Update the progress card in place (cheap, no full re-render). */
+  function jobUpdate(patch) {
+    const j = state.calJob; if (!j) return;
+    Object.assign(j, patch);
+    const st = $('#jobStage'); if (st) st.textContent = j.stage;
+    const bw = $('#jobBarWrap'), bar = $('#jobBar');
+    if (bw && bar) { bw.classList.toggle('ind', j.pct == null); bar.style.width = (j.pct == null ? 30 : Math.round(j.pct * 100)) + '%'; }
+    const nt = $('#jobNote'); if (nt) nt.textContent = j.note || '';
+    const sk = $('#jobSkip'); if (sk) sk.hidden = !j.canSkip;
+  }
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  async function runCalJob(kind) {
+    if (state.calJob || !state.readings.length) return;
+    const job = state.calJob = { kind, stage: 'Starting…', pct: null, t0: Date.now(), note: '', canSkip: false, skip: false, cancelled: false };
+    renderCalibrate();
+    if (innerWidth < 900 && sheetFrac < 0.42) setSheet(0.5);
+    const card = $('#jobCard'); if (card && card.scrollIntoView) card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const clock = setInterval(() => {
+      const el = $('#jobTime'); if (el) el.textContent = Math.round((Date.now() - job.t0) / 1000) + ' s';
+    }, 250);
     try {
+      // 1) map data around every reading
       const keys = new Set();
       for (const r of state.readings) E.tilesForBBox(E.expandBBox({ s: r.lat, n: r.lat, w: r.lon, e: r.lon }, 320)).forEach((k) => keys.add(k));
-      say('Loading map data…');
-      await ensureTiles([...keys]);
+      jobUpdate({ stage: 'Loading map data…', pct: 0 });
+      const errs = await ensureTiles([...keys], (d, n) => jobUpdate({ stage: `Loading map data… ${d}/${n}`, pct: d / n }));
+      if (job.cancelled) throw new Error('cancelled');
+      // 2) extra data OpenFreeMap lacks — ONE request for all readings, skippable
+      let extra = 'off';
       if (state.settings.cuisine !== 'never') {
-        cuisineQ.stopped = false; cuisineQ.failures = 0;
-        queueCuisine([...keys]);
-        const t0 = Date.now();
-        while ([...keys].some((k) => state.store.has(k) && !state.store.hasTopup(k)) && !cuisineQ.stopped && Date.now() - t0 < 120000) {
-          const left = [...keys].filter((k) => !state.store.hasTopup(k)).length;
-          say(`Loading extra data… ${left} left`);
-          await new Promise((r) => setTimeout(r, 1000));
+        jobUpdate({ stage: 'Asking for extra data (cuisines; appliance, pastry & craft shops)…', pct: null, canSkip: true,
+          note: 'This uses the busy public Overpass server and can take up to 40 s. You can skip it.' });
+        const skipped = new Promise((res) => { job.onSkip = () => res('skip'); });
+        // the server recently said "busy": wait out the pause (with a countdown) instead of giving up
+        while (cuisineQ.cooldownUntil > Date.now() && !job.skip && !job.cancelled) {
+          const left = Math.ceil((cuisineQ.cooldownUntil - Date.now()) / 1000);
+          jobUpdate({ stage: `Extra-data server asked us to wait… retrying in ${left} s`, pct: null });
+          await Promise.race([new Promise((r) => setTimeout(r, 500)), skipped]);
         }
+        if (!job.skip && !job.cancelled) jobUpdate({ stage: 'Asking for extra data (cuisines; appliance, pastry & craft shops)…' });
+        try {
+          if (job.skip || job.cancelled) throw Object.assign(new Error('skip'), { skip: true });
+          const ans = await Promise.race([overpassOnce(E.topupAroundQuery(state.readings, 260)), skipped]);
+          if (ans === 'skip') extra = job.cancelled ? 'cancelled' : 'skipped';
+          else { state.store.addExtra(E.parseTopupAround(ans)); extra = 'loaded'; }
+        } catch (e) { extra = e.skip ? (job.cancelled ? 'cancelled' : 'skipped') : 'unavailable (' + (e.message || e) + ')'; }
+        job.onSkip = null;
+        jobUpdate({ canSkip: false, note: '' });
+        if (job.cancelled) throw new Error('cancelled');
       }
-      say('Scoring models…');
-      await new Promise((r) => setTimeout(r, 30));
-      const ranking = E.evaluateModels(state.store, state.readings, E.modelVariants(state.opts));
-      const extraOk = [...keys].every((k) => state.store.hasTopup(k));
-      const report = {
-        app: 'pikmin-decor-finder', version: APP_VERSION, engine: E.ENGINE_VERSION, made: new Date().toISOString(),
-        mapData: 'OpenFreeMap ' + (vt.version || '?'), extraLookups: extraOk ? 'loaded' : (state.settings.cuisine === 'never' ? 'off' : 'incomplete (server busy)'),
-        model: state.opts,
-        readings: state.readings.map((r) => {
-          const pred = E.predictAt(state.store, r.lat, r.lon, state.opts);
-          const sc = E.scoreReading(pred, r.observed);
-          return { lat: r.lat, lon: r.lon, note: r.note || undefined, observed: r.observed, predicted: pred, gameOnly: sc.missing, toolOnly: sc.extra,
-            nearby: E.nearbyPlaces(state.store, r.lat, r.lon, 200, state.opts).slice(0, 80).map((x) => `${x.d}m ${x.name || '(no name)'} [${x.osm}] -> ${x.decor.join(',') || '-'}`) };
-        }),
-        ranking: ranking.slice(0, 8).map((x) => ({ score: Math.round(x.score * 100), exact: `${x.exact}/${x.n}`, model: x.label })),
-      };
-      state.calReport = JSON.stringify(report, null, 1);
+      // 3) score every model variant without freezing the page
+      const variants = E.modelVariants(state.opts);
+      jobUpdate({ stage: `Scoring ${variants.length} cell models…`, pct: 0, note: `${state.readings.length} reading${state.readings.length === 1 ? '' : 's'}` });
+      await tick();
+      const list = await E.evaluateModelsAsync(state.store, state.readings, variants,
+        (f) => jobUpdate({ stage: `Scoring ${variants.length} cell models… ${Math.round(f * 100)}%`, pct: f }), () => job.cancelled);
+      if (!list) throw new Error('cancelled');
+      const current = E.evaluateModels(state.store, state.readings, [state.opts])[0];
+      state.calResults = { list, current, errs: errs.length };
+      if (kind === 'report') {
+        jobUpdate({ stage: 'Writing report…', pct: 1 });
+        await tick();
+        const report = {
+          app: 'pikmin-decor-finder', version: APP_VERSION, engine: E.ENGINE_VERSION, made: new Date().toISOString(),
+          mapData: 'OpenFreeMap ' + (vt.version || '?'), extraLookups: extra, seconds: Math.round((Date.now() - job.t0) / 1000),
+          model: state.opts,
+          readings: state.readings.map((r) => {
+            const pred = E.predictAt(state.store, r.lat, r.lon, state.opts);
+            const sc = E.scoreReading(pred, r.observed);
+            return { lat: r.lat, lon: r.lon, note: r.note || undefined, observed: r.observed, predicted: pred, gameOnly: sc.missing, toolOnly: sc.extra,
+              nearby: E.nearbyPlaces(state.store, r.lat, r.lon, 200, state.opts).slice(0, 80).map((x) => `${x.d}m ${x.name || '(no name)'} [${x.osm}] -> ${x.decor.join(',') || '-'}`) };
+          }),
+          ranking: list.slice(0, 10).map((x) => ({ score: Math.round(x.score * 100), exact: `${x.exact}/${x.n}`, model: x.label })),
+        };
+        state.calReport = JSON.stringify(report, null, 1);
+      }
+      toast(kind === 'report' ? 'Report ready' : 'Models tested');
     } catch (e) {
-      toast('Report failed: ' + (e.message || e));
+      if (e.message !== 'cancelled') toast((kind === 'report' ? 'Report' : 'Test') + ' failed: ' + (e.message || e)); else toast('Cancelled');
+    } finally {
+      clearInterval(clock);
+      state.calJob = null;
+      renderCalibrate();
     }
-    renderCalibrate();
-  }
-  async function testModels() {
-    const btn = $('#calTest'); btn.disabled = true; btn.textContent = 'Loading map data…';
-    const keys = new Set();
-    for (const r of state.readings) {
-      const b = E.expandBBox({ s: r.lat, n: r.lat, w: r.lon, e: r.lon }, state.opts.radius + 200);
-      E.tilesForBBox(b).forEach((k) => keys.add(k));
-    }
-    const errs = await ensureTiles([...keys], (d, t) => { btn.textContent = `Loading map data… ${d}/${t}`; });
-    btn.textContent = 'Testing models…';
-    await new Promise((r) => setTimeout(r, 30));
-    const list = E.evaluateModels(state.store, state.readings, E.modelVariants(state.opts));
-    const mk = (o) => JSON.stringify([o.grid, o.areaRule, o.radius, (o.hypotheses || []).slice().sort()]);
-    const curKey = mk(state.opts);
-    const current = list.find((r) => mk(r.opts) === curKey);
-    state.calResults = { list, current, errs: errs.length };
-    renderCalibrate();
   }
   function calResultsHtml() {
     const { list, current, errs } = state.calResults;

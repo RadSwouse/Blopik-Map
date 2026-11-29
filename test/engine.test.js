@@ -97,9 +97,17 @@ test('hypotheses only apply when switched on', () => {
   assert(beauty && beauty.shop === 'beauty', 'beauty kept for testing');
   assert.deepStrictEqual(E.catsFor(beauty, 'node', 'point', O, 41.83, -88.1), []);
   assert.deepStrictEqual(E.catsFor(beauty, 'node', 'point', Object.assign({}, O, { hypotheses: ['beauty_hair'] }), 41.83, -88.1), ['hair_salon']);
-  assert.deepStrictEqual(E.catsFor({ amenity: 'fast_food' }, 'node', 'point', Object.assign({}, O, { hypotheses: ['fastfood_restaurant'] }), 41.83, -88.1).sort(), ['burger', 'restaurant']);
-  assert.strictEqual(E.modelVariants(O).length, 5 * 2 * 3 * 4);
+  assert.deepStrictEqual(E.catsFor({ amenity: 'fast_food' }, 'node', 'point', Object.assign({}, O, { hypotheses: ['fastfood_restaurant'] }), 41.83, -88.1), ['restaurant']);
+  assert.deepStrictEqual(E.catsFor({ amenity: 'fast_food' }, 'node', 'point', Object.assign({}, O, { hypotheses: ['fastfood_burger'] }), 41.83, -88.1), ['burger']);
+  assert.deepStrictEqual(E.catsFor(E.poiTags({ class: 'shop', subclass: 'jewelry' }), 'node', 'point', Object.assign({}, O, { hypotheses: ['jewelry_clothes'] }), 41.83, -88.1), ['clothes']);
+  assert.strictEqual(E.modelVariants(O).length, 5 * 3 * 16);
   assert(E.HYPOTHESES && E.HYPOTHESES.beauty_hair, 'HYPOTHESES exported for the UI');
+});
+test('Burger Place: burger cuisine or burger chain, not all fast food', () => {
+  assert.deepStrictEqual(E.catsFor({ amenity: 'fast_food', name: "McDonald's" }, 'node', 'point', O, 41.83, -88.1), ['burger']);
+  assert.deepStrictEqual(E.catsFor({ amenity: 'fast_food', name: 'Subway' }, 'node', 'point', O, 41.83, -88.1), []);
+  assert.deepStrictEqual(E.catsFor({ amenity: 'fast_food', name: 'Juice Bar', cuisine: 'burger' }, 'node', 'point', O, 41.83, -88.1), ['burger']);
+  assert.deepStrictEqual(E.catsFor(E.poiTags({ class: 'ice_cream', subclass: 'ice_cream' }), 'node', 'point', O, 41.83, -88.1), ['sweetshop']);
 });
 test('bridge modes', () => {
   const t = { bridge: 'yes', highway: 'footway' };
@@ -295,4 +303,17 @@ test('evaluate models ranks the true model first', () => {
   assert(best.includes('s2-18/overlap'));
 });
 
-console.log(`\n${passed} passed`);
+(async () => {
+  const readings = [[0, -330], [110, 140], [-230, -100]].map(([x, y], i) => { const [lat, lon] = F.P(x, y); return { id: i, lat, lon, observed: ['park'] }; });
+  const vs = E.modelVariants(E.DEFAULT_OPTS).slice(0, 48);
+  const sync = E.evaluateModels(store, readings, vs);
+  let calls = 0;
+  const asy = await E.evaluateModelsAsync(store, readings, vs, () => calls++);
+  test('async scoring matches sync scoring', () => {
+    assert.deepStrictEqual(asy.map((r) => [r.label, r.score]), sync.map((r) => [r.label, r.score]));
+    assert(calls > 3, 'progress reported');
+  });
+  const cancelled = await E.evaluateModelsAsync(store, readings, vs, null, () => true);
+  test('async scoring can be cancelled', () => assert.strictEqual(cancelled, null));
+  console.log(`\n${passed} passed`);
+})();

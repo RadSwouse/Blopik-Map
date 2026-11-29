@@ -22,7 +22,7 @@ const HTML = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
     const errors = [];
     page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
     page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
-    let overpassCalls = 0, tileCalls = 0, photonDown = false, aroundBusy = false;
+    let overpassCalls = 0, tileCalls = 0, photonDown = false, aroundBusy = false, slowAround = false;
     const geoCalls = { photon: 0, nominatim: 0 };
     const busyFirst = vp.name === 'desktop';
     await page.route('**/*', async (route) => {
@@ -57,6 +57,7 @@ const HTML = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
         overpassCalls++;
         const pd = decodeURIComponent((route.request().postData() || '').replace(/^data=/, '').replace(/\+/g, ' '));
         if (aroundBusy && pd.includes('around:')) return route.fulfill({ status: 504, body: 'busy' });
+        if (slowAround && pd.includes('around:')) await new Promise((r) => setTimeout(r, 4000));
         if (busyFirst && overpassCalls === 1) return route.fulfill({ status: 429, body: 'rate limited' });
         const body = decodeURIComponent(route.request().postData().replace(/^data=/, '').replace(/\+/g, ' '));
         return route.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(F.respond(body)) });
@@ -191,11 +192,32 @@ const HTML = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
       { id: 101, lat: r1a, lon: r1o, observed: ['restaurant', 'sushi', 'appliances', 'burger', 'bus_stop'] },
       { id: 102, lat: r2a, lon: r2o, observed: ['park', 'cafe', 'sweetshop'] }] }));
     await page.click('#calImportBtn');
+    // slow the extra-data server so the progress card is visible, then check the page stays responsive
+    slowAround = true;
     await page.click('#calReport');
+    await page.evaluate(() => { window.PBApp.state.cuisineCooldownReset = true; }); // (no-op marker)
+    await page.waitForSelector('#jobCard .spinner', { timeout: 5000 });
+    const seen = [];
+    for (let i = 0; i < 30; i++) {
+      const j = await page.evaluate(() => { const st = document.querySelector('#jobStage'); return st ? { stage: st.textContent, time: document.querySelector('#jobTime').textContent, skip: !document.querySelector('#jobSkip').hidden } : null; });
+      if (!j) break;
+      if (!seen.length || seen[seen.length - 1].stage.slice(0, 12) !== j.stage.slice(0, 12)) seen.push(j);
+      if (i === 3) await page.screenshot({ path: `${OUT}/${vp.name}-11-report-progress.png` });
+      if (j.skip && vp.name === 'desktop') { await page.click('#jobSkip').catch(() => {}); }
+      await page.waitForTimeout(150);
+    }
+    const job1 = { stages: seen.map((x) => x.stage.replace(/\d+%|\d+\/\d+/g, '#')).filter((v, i, a) => a.indexOf(v) === i), lastTime: seen.length ? seen[seen.length - 1].time : '' };
+    let maxLag = 0;
+    for (let i = 0; i < 15 && !(await page.$('#calReportText')); i++) {
+      const t0 = Date.now(); await page.evaluate(() => 1); maxLag = Math.max(maxLag, Date.now() - t0);
+      await page.waitForTimeout(100);
+    }
     await page.waitForSelector('#calReportText', { timeout: 120000 });
+    slowAround = false;
+    const job = Object.assign(job1, { maxLagMs: maxLag });
     const report = JSON.parse(await page.inputValue('#calReportText'));
     await page.screenshot({ path: `${OUT}/${vp.name}-10-report.png` });
-    const rep = { readings: report.readings.length, r1near: report.readings.find((r) => r.lat === r1a).nearby.slice(0, 4), r1pred: report.readings.find((r) => r.lat === r1a).predicted, extra: report.extraLookups, top: report.ranking[0] };
+    const rep = { job, seconds: report.seconds, readings: report.readings.length, r1near: report.readings.find((r) => r.lat === r1a).nearby.slice(0, 4), r1pred: report.readings.find((r) => r.lat === r1a).predicted, extra: report.extraLookups, top: report.ranking[0] };
 
     // settings tab renders; switch grid → re-analysis without errors
     await page.click('#tabs button[data-tab="settings"]');

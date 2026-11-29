@@ -46,7 +46,7 @@
     index: null, ig: null, spots: [], heat: null,
     probe: null, probeDet: null, me: null, live: false,
     cal: { lat: null, lon: null, src: null, sel: new Set(), note: '' },
-    calResults: null, calReport: null, isolatable: null, failedTiles: new Set(),
+    calResults: null, calReport: null, calJob: null, isolatable: null, failedTiles: new Set(),
     tab: 'spots',
   };
   function load() { try { return JSON.parse(localStorage.getItem(LS_KEY)) || {}; } catch (e) { return {}; } }
@@ -739,8 +739,10 @@
     out += `<h3 style="margin-top:16px">Readings (${state.readings.length})</h3>`;
     if (state.readings.length) {
       out += '<table>' + state.readings.slice().reverse().map((r) => `<tr><td class="small">${new Date(r.t).toLocaleDateString()}<br>${r.lat.toFixed(4)}, ${r.lon.toFixed(4)}</td><td class="icons">${r.observed.map((id) => (id === 'roadside' || E.CAT[id] ? ic(id) : '?')).join(' ')}</td><td><button class="btn sm" data-show="${r.id}">Show</button> <button class="btn sm" data-del="${r.id}">✕</button></td></tr>`).join('') + '</table>';
-      out += `<div class="row" style="margin-top:10px"><button class="btn primary" id="calTest">Test cell models against my readings</button>
-        <button class="btn" id="calReport">📋 Report for Claude</button></div>`;
+      const busy = !!state.calJob;
+      out += `<div class="row" style="margin-top:10px"><button class="btn primary" id="calTest" ${busy ? 'disabled' : ''}>Test cell models against my readings</button>
+        <button class="btn" id="calReport" ${busy ? 'disabled' : ''}>📋 Report for Claude</button></div>`;
+      if (busy) out += jobCardHtml();
       if (state.calReport) out += `<div class="card"><p class="small" style="margin:0 0 6px">Report ready: tap <b>Copy</b> and paste it into your chat with Claude. It lists your readings, what the tool predicts there, and every mapped place within 200 m.</p>
         <textarea id="calReportText" readonly>${html(state.calReport)}</textarea>
         <div class="row"><button class="btn sm primary" id="calReportCopy">Copy</button><a class="btn sm" id="calReportDl" download="pikmin-decor-report.json">Download</a></div></div>`;
@@ -785,8 +787,9 @@
     };
     el.querySelectorAll('[data-del]').forEach((b) => b.onclick = () => { state.readings = state.readings.filter((r) => String(r.id) !== b.dataset.del); state.calResults = null; persist(); renderCalibrate(); });
     el.querySelectorAll('[data-show]').forEach((b) => b.onclick = () => { const r = state.readings.find((x) => String(x.id) === b.dataset.show); frame(r.lat, r.lon, 17.5); setProbe(r.lat, r.lon, false); });
-    const t = $('#calTest'); if (t) t.onclick = testModels;
-    const rp = $('#calReport'); if (rp) rp.onclick = buildReport;
+    const t = $('#calTest'); if (t) t.onclick = () => runCalJob('test');
+    const rp = $('#calReport'); if (rp) rp.onclick = () => runCalJob('report');
+    bindJobCard();
     const rc = $('#calReportCopy'); if (rc) rc.onclick = () => copyText(state.calReport);
     try { const dl = $('#calReportDl'); if (dl) dl.href = URL.createObjectURL(new Blob([state.calReport], { type: 'application/json' })); } catch (e) { /* */ }
     $('#calCopy').onclick = () => copyText($('#calExport').value);
@@ -814,62 +817,106 @@
   function exportJson() {
     return JSON.stringify({ app: 'pikmin-decor-finder', version: APP_VERSION, exported: new Date().toISOString(), model: state.opts, mapData: 'OpenFreeMap ' + (vt.version || '?'), readings: state.readings }, null, 1);
   }
-  async function buildReport() {
-    const btn = $('#calReport'); btn.disabled = true;
-    const say = (m) => { btn.textContent = m; };
+  // ---- long calibration jobs (Test models / Report for Claude) with live progress ----
+  function jobCardHtml() {
+    const j = state.calJob;
+    return `<div class="card jobcard" id="jobCard" aria-live="polite">
+      <div class="row" style="flex-wrap:nowrap"><span class="spinner" aria-hidden="true"></span>
+        <b id="jobStage" style="flex:1;font-size:14px;line-height:1.3">${html(j.stage)}</b><span class="muted small" id="jobTime">0 s</span></div>
+      <div class="bar ${j.pct == null ? 'ind' : ''}" id="jobBarWrap"><i id="jobBar" style="width:${j.pct == null ? 30 : Math.round(j.pct * 100)}%"></i></div>
+      <div class="muted small" id="jobNote">${html(j.note || '')}</div>
+      <div class="row" style="margin-top:6px"><button class="btn sm" id="jobSkip" ${j.canSkip ? '' : 'hidden'}>Skip extra data</button>
+        <button class="btn sm" id="jobCancel">Cancel</button></div></div>`;
+  }
+  function bindJobCard() {
+    const j = state.calJob; if (!j) return;
+    const sk = $('#jobSkip'); if (sk) sk.onclick = () => { j.skip = true; if (j.onSkip) j.onSkip(); };
+    const cc = $('#jobCancel'); if (cc) cc.onclick = () => { j.cancelled = true; if (j.onSkip) j.onSkip(); };
+  }
+  /** Update the progress card in place (cheap, no full re-render). */
+  function jobUpdate(patch) {
+    const j = state.calJob; if (!j) return;
+    Object.assign(j, patch);
+    const st = $('#jobStage'); if (st) st.textContent = j.stage;
+    const bw = $('#jobBarWrap'), bar = $('#jobBar');
+    if (bw && bar) { bw.classList.toggle('ind', j.pct == null); bar.style.width = (j.pct == null ? 30 : Math.round(j.pct * 100)) + '%'; }
+    const nt = $('#jobNote'); if (nt) nt.textContent = j.note || '';
+    const sk = $('#jobSkip'); if (sk) sk.hidden = !j.canSkip;
+  }
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  async function runCalJob(kind) {
+    if (state.calJob || !state.readings.length) return;
+    const job = state.calJob = { kind, stage: 'Starting…', pct: null, t0: Date.now(), note: '', canSkip: false, skip: false, cancelled: false };
+    renderCalibrate();
+    if (innerWidth < 900 && sheetFrac < 0.42) setSheet(0.5);
+    const card = $('#jobCard'); if (card && card.scrollIntoView) card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const clock = setInterval(() => {
+      const el = $('#jobTime'); if (el) el.textContent = Math.round((Date.now() - job.t0) / 1000) + ' s';
+    }, 250);
     try {
+      // 1) map data around every reading
       const keys = new Set();
       for (const r of state.readings) E.tilesForBBox(E.expandBBox({ s: r.lat, n: r.lat, w: r.lon, e: r.lon }, 320)).forEach((k) => keys.add(k));
-      say('Loading map data…');
-      await ensureTiles([...keys]);
+      jobUpdate({ stage: 'Loading map data…', pct: 0 });
+      const errs = await ensureTiles([...keys], (d, n) => jobUpdate({ stage: `Loading map data… ${d}/${n}`, pct: d / n }));
+      if (job.cancelled) throw new Error('cancelled');
+      // 2) extra data OpenFreeMap lacks — ONE request for all readings, skippable
+      let extra = 'off';
       if (state.settings.cuisine !== 'never') {
-        cuisineQ.stopped = false; cuisineQ.failures = 0;
-        queueCuisine([...keys]);
-        const t0 = Date.now();
-        while ([...keys].some((k) => state.store.has(k) && !state.store.hasTopup(k)) && !cuisineQ.stopped && Date.now() - t0 < 120000) {
-          const left = [...keys].filter((k) => !state.store.hasTopup(k)).length;
-          say(`Loading extra data… ${left} left`);
-          await new Promise((r) => setTimeout(r, 1000));
+        jobUpdate({ stage: 'Asking for extra data (cuisines; appliance, pastry & craft shops)…', pct: null, canSkip: true,
+          note: 'This uses the busy public Overpass server and can take up to 40 s. You can skip it.' });
+        const skipped = new Promise((res) => { job.onSkip = () => res('skip'); });
+        // the server recently said "busy": wait out the pause (with a countdown) instead of giving up
+        while (cuisineQ.cooldownUntil > Date.now() && !job.skip && !job.cancelled) {
+          const left = Math.ceil((cuisineQ.cooldownUntil - Date.now()) / 1000);
+          jobUpdate({ stage: `Extra-data server asked us to wait… retrying in ${left} s`, pct: null });
+          await Promise.race([new Promise((r) => setTimeout(r, 500)), skipped]);
         }
+        if (!job.skip && !job.cancelled) jobUpdate({ stage: 'Asking for extra data (cuisines; appliance, pastry & craft shops)…' });
+        try {
+          if (job.skip || job.cancelled) throw Object.assign(new Error('skip'), { skip: true });
+          const ans = await Promise.race([overpassOnce(E.topupAroundQuery(state.readings, 260)), skipped]);
+          if (ans === 'skip') extra = job.cancelled ? 'cancelled' : 'skipped';
+          else { state.store.addExtra(E.parseTopupAround(ans)); extra = 'loaded'; }
+        } catch (e) { extra = e.skip ? (job.cancelled ? 'cancelled' : 'skipped') : 'unavailable (' + (e.message || e) + ')'; }
+        job.onSkip = null;
+        jobUpdate({ canSkip: false, note: '' });
+        if (job.cancelled) throw new Error('cancelled');
       }
-      say('Scoring models…');
-      await new Promise((r) => setTimeout(r, 30));
-      const ranking = E.evaluateModels(state.store, state.readings, E.modelVariants(state.opts));
-      const extraOk = [...keys].every((k) => state.store.hasTopup(k));
-      const report = {
-        app: 'pikmin-decor-finder', version: APP_VERSION, engine: E.ENGINE_VERSION, made: new Date().toISOString(),
-        mapData: 'OpenFreeMap ' + (vt.version || '?'), extraLookups: extraOk ? 'loaded' : (state.settings.cuisine === 'never' ? 'off' : 'incomplete (server busy)'),
-        model: state.opts,
-        readings: state.readings.map((r) => {
-          const pred = E.predictAt(state.store, r.lat, r.lon, state.opts);
-          const sc = E.scoreReading(pred, r.observed);
-          return { lat: r.lat, lon: r.lon, note: r.note || undefined, observed: r.observed, predicted: pred, gameOnly: sc.missing, toolOnly: sc.extra,
-            nearby: E.nearbyPlaces(state.store, r.lat, r.lon, 200, state.opts).slice(0, 80).map((x) => `${x.d}m ${x.name || '(no name)'} [${x.osm}] -> ${x.decor.join(',') || '-'}`) };
-        }),
-        ranking: ranking.slice(0, 8).map((x) => ({ score: Math.round(x.score * 100), exact: `${x.exact}/${x.n}`, model: x.label })),
-      };
-      state.calReport = JSON.stringify(report, null, 1);
+      // 3) score every model variant without freezing the page
+      const variants = E.modelVariants(state.opts);
+      jobUpdate({ stage: `Scoring ${variants.length} cell models…`, pct: 0, note: `${state.readings.length} reading${state.readings.length === 1 ? '' : 's'}` });
+      await tick();
+      const list = await E.evaluateModelsAsync(state.store, state.readings, variants,
+        (f) => jobUpdate({ stage: `Scoring ${variants.length} cell models… ${Math.round(f * 100)}%`, pct: f }), () => job.cancelled);
+      if (!list) throw new Error('cancelled');
+      const current = E.evaluateModels(state.store, state.readings, [state.opts])[0];
+      state.calResults = { list, current, errs: errs.length };
+      if (kind === 'report') {
+        jobUpdate({ stage: 'Writing report…', pct: 1 });
+        await tick();
+        const report = {
+          app: 'pikmin-decor-finder', version: APP_VERSION, engine: E.ENGINE_VERSION, made: new Date().toISOString(),
+          mapData: 'OpenFreeMap ' + (vt.version || '?'), extraLookups: extra, seconds: Math.round((Date.now() - job.t0) / 1000),
+          model: state.opts,
+          readings: state.readings.map((r) => {
+            const pred = E.predictAt(state.store, r.lat, r.lon, state.opts);
+            const sc = E.scoreReading(pred, r.observed);
+            return { lat: r.lat, lon: r.lon, note: r.note || undefined, observed: r.observed, predicted: pred, gameOnly: sc.missing, toolOnly: sc.extra,
+              nearby: E.nearbyPlaces(state.store, r.lat, r.lon, 200, state.opts).slice(0, 80).map((x) => `${x.d}m ${x.name || '(no name)'} [${x.osm}] -> ${x.decor.join(',') || '-'}`) };
+          }),
+          ranking: list.slice(0, 10).map((x) => ({ score: Math.round(x.score * 100), exact: `${x.exact}/${x.n}`, model: x.label })),
+        };
+        state.calReport = JSON.stringify(report, null, 1);
+      }
+      toast(kind === 'report' ? 'Report ready' : 'Models tested');
     } catch (e) {
-      toast('Report failed: ' + (e.message || e));
+      if (e.message !== 'cancelled') toast((kind === 'report' ? 'Report' : 'Test') + ' failed: ' + (e.message || e)); else toast('Cancelled');
+    } finally {
+      clearInterval(clock);
+      state.calJob = null;
+      renderCalibrate();
     }
-    renderCalibrate();
-  }
-  async function testModels() {
-    const btn = $('#calTest'); btn.disabled = true; btn.textContent = 'Loading map data…';
-    const keys = new Set();
-    for (const r of state.readings) {
-      const b = E.expandBBox({ s: r.lat, n: r.lat, w: r.lon, e: r.lon }, state.opts.radius + 200);
-      E.tilesForBBox(b).forEach((k) => keys.add(k));
-    }
-    const errs = await ensureTiles([...keys], (d, t) => { btn.textContent = `Loading map data… ${d}/${t}`; });
-    btn.textContent = 'Testing models…';
-    await new Promise((r) => setTimeout(r, 30));
-    const list = E.evaluateModels(state.store, state.readings, E.modelVariants(state.opts));
-    const mk = (o) => JSON.stringify([o.grid, o.areaRule, o.radius, (o.hypotheses || []).slice().sort()]);
-    const curKey = mk(state.opts);
-    const current = list.find((r) => mk(r.opts) === curKey);
-    state.calResults = { list, current, errs: errs.length };
-    renderCalibrate();
   }
   function calResultsHtml() {
     const { list, current, errs } = state.calResults;

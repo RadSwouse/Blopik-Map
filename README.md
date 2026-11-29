@@ -31,11 +31,14 @@ tab logs real detector readings and scores 60 model variants against them.
 
 From real detector readings (Wheaton, IL, Nov 2026):
 
-- `shop=chocolate` counts as **Sweetshop** (shown 4 m from a Fannie May, absent 140 m away). `shop=confectionery` added too.
-- Small ponds 28 m away show **Waterside**, so areas now count if any part of a cell overlaps them.
-- Places 116–160 m away sometimes show, so either the cells are bigger than S2 level 17 or the reach is over 100 m.
-  Calibration now tests reach 100/125/150 m alongside cell size.
-- Under test: nail/beauty salons as Hair Salon; fast food as Restaurant.
+- `shop=chocolate` counts as **Sweetshop** (shown 4 m from a Fannie May, absent 140 m away), and so does
+  **ice cream** (`amenity=ice_cream`, shown 60 m from an ice-cream shop). `shop=confectionery` added too.
+- **Burger Place is not all fast food**: no Burger icon 15 m from a juice bar or 47 m from a Subway, but shown
+  near a McDonald's. Now `cuisine=burger` or a known burger chain name. The old rule is a testable hypothesis.
+- Small ponds 28 m away show **Waterside**, so areas count if any part of a cell overlaps them.
+- Places 116–160 m away sometimes show: calibration tests reach 100/125/150 m alongside cell size.
+- Under test (each improves the fit if you assume the detector keeps the *nearest* six types):
+  nail/beauty salons as Hair Salon, fast food as Restaurant, jewellery shops as Clothes Store.
 
 ## Files
 
