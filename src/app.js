@@ -4,7 +4,7 @@
   const E = window.PBEngine;
   const $ = (s) => document.querySelector(s);
   const html = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const APP_VERSION = '2.4.0';
+  const APP_VERSION = '2.6.0';
   // Official decor icons (Pikipedia), inlined by build.py; emoji is the fallback
   const ICONS = window.PB_ICONS || {};
   const ICON_IMG = {};
@@ -32,6 +32,10 @@
     opts: (() => {
       const o = Object.assign({}, E.DEFAULT_OPTS, saved.opts || {});
       if (!saved.migrated24) { o.areaRule = E.DEFAULT_OPTS.areaRule; o.hypotheses = []; } // 2.4: new default from calibration
+      if (!saved.migrated26) { // 2.6: reach and cuisine rule from 12 readings (only if still on the old defaults)
+        if (o.radius === 100) o.radius = E.DEFAULT_OPTS.radius;
+        if (o.cuisineMode === 'both') o.cuisineMode = E.DEFAULT_OPTS.cuisineMode;
+      }
       if (!Array.isArray(o.hypotheses)) o.hypotheses = [];
       return o;
     })(),
@@ -54,7 +58,7 @@
     try {
       localStorage.setItem(LS_KEY, JSON.stringify({
         target: state.target, opts: state.opts, settings: state.settings,
-        view: { lat: map.lat, lon: map.lon, zoom: map.zoom }, readings: state.readings, migrated24: true,
+        view: { lat: map.lat, lon: map.lon, zoom: map.zoom }, readings: state.readings, migrated24: true, migrated26: true,
       }));
     } catch (e) { /* storage unavailable: fine */ }
   }
@@ -810,7 +814,7 @@
     };
     el.querySelectorAll('[data-use]').forEach((b) => b.onclick = () => {
       const r = state.calResults.list[+b.dataset.use];
-      Object.assign(state.opts, { grid: r.opts.grid, areaRule: r.opts.areaRule, radius: r.opts.radius, hypotheses: (r.opts.hypotheses || []).slice() });
+      Object.assign(state.opts, { grid: r.opts.grid, areaRule: r.opts.areaRule, radius: r.opts.radius, cuisineMode: r.opts.cuisineMode, hypotheses: (r.opts.hypotheses || []).slice() });
       toast('Model applied'); lastIndexKey = ''; state.calResults = null; renderSettings(); renderCalibrate(); analyze();
     });
   }
@@ -958,7 +962,7 @@
         <label for="sMax">Max icons shown</label><input id="sMax" type="number" min="1" max="12" value="${o.maxShown}">
       </div>
       <p class="small" style="margin:10px 0 4px"><b>Unconfirmed rules</b> (Calibrate tests these for you):</p>
-      ${Object.entries(E.HYPOTHESES).map(([k, H]) => `<label class="small" style="display:flex;gap:8px;align-items:center;margin:4px 0"><input type="checkbox" data-hyp="${k}" ${(o.hypotheses || []).includes(k) ? 'checked' : ''}> ${ic(H.cat)} ${html(H.label)}</label>`).join('')}
+      ${Object.entries(E.HYPOTHESES).filter(([, H]) => !H.untested).map(([k, H]) => `<label class="small" style="display:flex;gap:8px;align-items:center;margin:4px 0"><input type="checkbox" data-hyp="${k}" ${(o.hypotheses || []).includes(k) ? 'checked' : ''}> ${ic(H.cat)} ${html(H.label)}</label>`).join('')}
       <p class="muted small">Defaults come from Pikipedia (100 m range, cell centre must be in range). S2 level 17 is the best guess so far: about 6 of its cells fit in the 100 m circle, matching the 6–7 icon limit. Use Calibrate to check.</p>
       <h3 style="margin-top:14px">Data</h3>
       <p class="small">Places, parks and water come from <b>OpenFreeMap</b> (OpenStreetMap data${vt.version ? `, extract of <b>${html(vt.version)}</b>` : ''}, refreshed weekly). The game refreshed its own map in October 2026, so places added to OSM since then can show here but not in the game.</p>

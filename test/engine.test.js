@@ -73,7 +73,7 @@ test('cellsInBBox covers every point in the box', () => {
 console.log('Tags');
 const O = E.DEFAULT_OPTS;
 test('sushi restaurant → restaurant + sushi (both mode)', () => {
-  assert.deepStrictEqual(E.catsFor({ amenity: 'restaurant', cuisine: 'sushi;japanese' }, 'node', 'point', O, 47, -122).sort(), ['restaurant', 'sushi']);
+  assert.deepStrictEqual(E.catsFor({ amenity: 'restaurant', cuisine: 'sushi;japanese' }, 'node', 'point', Object.assign({}, O, { cuisineMode: 'both' }), 47, -122).sort(), ['restaurant', 'sushi']);
 });
 test('specific mode drops generic restaurant', () => {
   assert.deepStrictEqual(E.catsFor({ amenity: 'restaurant', cuisine: 'Sushi' }, 'node', 'point', Object.assign({}, O, { cuisineMode: 'specific' }), 47, -122), ['sushi']);
@@ -100,7 +100,8 @@ test('hypotheses only apply when switched on', () => {
   assert.deepStrictEqual(E.catsFor({ amenity: 'fast_food' }, 'node', 'point', Object.assign({}, O, { hypotheses: ['fastfood_restaurant'] }), 41.83, -88.1), ['restaurant']);
   assert.deepStrictEqual(E.catsFor({ amenity: 'fast_food' }, 'node', 'point', Object.assign({}, O, { hypotheses: ['fastfood_burger'] }), 41.83, -88.1), ['burger']);
   assert.deepStrictEqual(E.catsFor(E.poiTags({ class: 'shop', subclass: 'jewelry' }), 'node', 'point', Object.assign({}, O, { hypotheses: ['jewelry_clothes'] }), 41.83, -88.1), ['clothes']);
-  assert.strictEqual(E.modelVariants(O).length, 5 * 3 * 16);
+  assert.strictEqual(E.modelVariants(O).length, 3 * 3 * 2 * 16);
+  assert(!E.modelVariants(O).some((v) => v.hypotheses.includes('fastfood_burger')), 'disproved rule not tested');
   assert(E.HYPOTHESES && E.HYPOTHESES.beauty_hair, 'HYPOTHESES exported for the UI');
 });
 test('Burger Place: burger cuisine or burger chain, not all fast food', () => {
@@ -108,6 +109,22 @@ test('Burger Place: burger cuisine or burger chain, not all fast food', () => {
   assert.deepStrictEqual(E.catsFor({ amenity: 'fast_food', name: 'Subway' }, 'node', 'point', O, 41.83, -88.1), []);
   assert.deepStrictEqual(E.catsFor({ amenity: 'fast_food', name: 'Juice Bar', cuisine: 'burger' }, 'node', 'point', O, 41.83, -88.1), ['burger']);
   assert.deepStrictEqual(E.catsFor(E.poiTags({ class: 'ice_cream', subclass: 'ice_cream' }), 'node', 'point', O, 41.83, -88.1), ['sweetshop']);
+});
+test('default: a cuisine replaces Restaurant; cuisine guessed from obvious names', () => {
+  const c = (t) => E.catsFor(t, 'node', 'point', O, 41.86, -88.11);
+  assert.deepStrictEqual(c({ amenity: 'restaurant', name: 'El Zarape' }), ['mexican']);
+  assert.deepStrictEqual(c({ amenity: 'restaurant', name: "Gino's East" }), ['italian']);
+  assert.deepStrictEqual(c({ amenity: 'restaurant', name: 'Luong Loi' }), ['restaurant']);
+  assert.deepStrictEqual(c({ amenity: 'restaurant', name: 'Pizza Hut', cuisine: 'burger' }), ['burger'], 'a real cuisine tag beats the name');
+  assert.deepStrictEqual(c({ shop: 'books', name: 'Pizza Books' }), ['library'], 'names only matter for eateries');
+  assert.strictEqual(O.radius, 125);
+});
+test('report distance to an area is to its outline, not its bounding box', () => {
+  // an L-shaped area whose bounding box corner is near the point but the shape is far
+  const L = [[0, 0], [0, 0.01], [0.001, 0.01], [0.001, 0.001], [0.01, 0.001], [0.01, 0], [0, 0]];
+  const segs = []; for (let i = 1; i < L.length; i++) segs.push(L[i - 1][0], L[i - 1][1], L[i][0], L[i][1]);
+  const d = E.distToSegsM(segs, 0.009, 0.009); // inside the bbox, far from the L
+  assert(d > 800 && d < 900, 'distance ' + d);
 });
 test('bridge modes', () => {
   const t = { bridge: 'yes', highway: 'footway' };

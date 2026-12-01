@@ -4,7 +4,7 @@
 (function (root) {
   'use strict';
 
-  const ENGINE_VERSION = '2.5.0';
+  const ENGINE_VERSION = '2.6.0';
   const DEG = Math.PI / 180;
   const R_EARTH = 6371008.8;
   const M_PER_DEG_LAT = R_EARTH * DEG; // ~111195 m
@@ -50,24 +50,24 @@
     cat('clothes', 'Clothes Store', '👕', 'point', ['shop=clothes', 'shop=shoes']),
     cat('park', 'Park', '🍀', 'area', ['leisure=park']),
     cat('library', 'Library & Bookstore', '📚', 'point', ['amenity=library', 'shop=books']),
-    cat('sushi', 'Sushi Restaurant', '🍣', 'point', [], { cuisine: ['sushi'] }),
+    cat('sushi', 'Sushi Restaurant', '🍣', 'point', [], { cuisine: ['sushi'], nameRe: /sushi/i }),
     cat('mountain', 'Mountain', '⛰️', 'point', ['natural=peak']),
     cat('stadium', 'Stadium', '⚽', 'area', ['leisure=stadium']),
     cat('theme_park', 'Theme Park', '🎡', 'area', ['tourism=theme_park']),
     cat('bus_stop', 'Bus Stop', '🚌', 'point', ['highway=bus_stop']),
-    cat('italian', 'Italian Restaurant', '🍕', 'point', [], { cuisine: ['pizza', 'mediterranean', 'italian'] }),
-    cat('ramen', 'Ramen Restaurant', '🍜', 'point', [], { cuisine: ['chinese', 'noodle', 'ramen', 'udon', 'soba'] }),
+    cat('italian', 'Italian Restaurant', '🍕', 'point', [], { cuisine: ['pizza', 'mediterranean', 'italian'], nameRe: /pizz|italia|trattoria|ristorante|osteria|pasta|domino'?s|papa john|little caesar|giordano|gino'?s east|lou malnati|olive garden|sbarro/i }),
+    cat('ramen', 'Ramen Restaurant', '🍜', 'point', [], { cuisine: ['chinese', 'noodle', 'ramen', 'udon', 'soba'], nameRe: /ramen|noodle|udon|soba|chinese|panda express|wok\b|dumpling/i }),
     cat('bridge', 'Bridge', '🌉', 'line', ['bridge=yes']),
     cat('hotel', 'Hotel', '🏨', 'point', ['tourism=hotel']),
     cat('makeup', 'Makeup Store', '💄', 'point', ['shop=department_store']),
     cat('shrine', 'Shrine & Temple (Japan)', '⛩️', 'point', ['amenity=place_of_worship'], { region: 'JP' }),
     cat('appliances', 'Appliances Store', '🔋', 'point', ['shop=appliance', 'shop=computer', 'shop=electronics']),
-    cat('curry', 'Curry Restaurant', '🍛', 'point', [], { cuisine: ['curry', 'indian', 'sri_lankan'] }),
+    cat('curry', 'Curry Restaurant', '🍛', 'point', [], { cuisine: ['curry', 'indian', 'sri_lankan'], nameRe: /curry|india|tandoor|masala|biryani|tikka|nepal|himalaya/i }),
     cat('diy', 'DIY Store', '🔧', 'point', ['shop=doityourself', 'shop=hardware']),
     cat('university', 'University & College', '🎓', 'area', ['amenity=university', 'amenity=college']),
-    cat('mexican', 'Mexican Restaurant', '🌮', 'point', [], { cuisine: ['mexican'] }),
+    cat('mexican', 'Mexican Restaurant', '🌮', 'point', [], { cuisine: ['mexican'], nameRe: /taco|taquer|mexic|cocina|burrito|cantina|tex-?mex|chipotle|qdoba|el zarape|azteca|jalisco|guadalajara/i }),
     cat('laundry', 'Laundromat', '🧺', 'point', ['shop=laundry', 'shop=dry_cleaning']),
-    cat('korean', 'Korean Restaurant', '🥬', 'point', [], { cuisine: ['korean'] }),
+    cat('korean', 'Korean Restaurant', '🥬', 'point', [], { cuisine: ['korean'], nameRe: /korea|bibimbap|kimchi|bulgogi/i }),
     cat('stationery', 'Stationery Store', '✏️', 'point', ['shop=stationery', 'shop=craft']),
   ];
   const CAT = Object.fromEntries(CATEGORIES.map((c) => [c.id, c]));
@@ -76,7 +76,8 @@
     beauty_hair: { label: 'nail/beauty salons count as Hair Salon', cat: 'hair_salon', tags: [['shop', 'beauty']] },
     fastfood_restaurant: { label: 'fast food also counts as Restaurant', cat: 'restaurant', tags: [['amenity', 'fast_food']] },
     jewelry_clothes: { label: 'jewellery shops count as Clothes Store', cat: 'clothes', tags: [['shop', 'jewelry']] },
-    fastfood_burger: { label: 'all fast food counts as Burger Place (Pikipedia rule)', cat: 'burger', tags: [['amenity', 'fast_food']] },
+    pharmacy_makeup: { label: 'pharmacies also count as Makeup Store', cat: 'makeup', tags: [['amenity', 'pharmacy']] },
+    fastfood_burger: { label: 'all fast food counts as Burger Place (Pikipedia rule)', cat: 'burger', tags: [['amenity', 'fast_food']], untested: true }, // disproved: no Burger 15 m from a juice bar
   };
   CATEGORIES.forEach((c, i) => {
     c.index = i;
@@ -86,10 +87,10 @@
 
   const DEFAULT_OPTS = {
     grid: 's2-17',        // cell model: s2-16 | s2-17 | s2-18 | ll-0.00036 | ll-0.00072
-    radius: 100,          // detector range in metres
+    radius: 125,          // detector reach in metres: readings show places 101-132 m away (Pikipedia says 100)
     areaRule: 'overlap',  // 'overlap' = any part touches (a pond 28 m away showed Waterside); 'center' = cell centre inside
     hypotheses: [],       // extra tag rules under test, see HYPOTHESES
-    cuisineMode: 'both',  // 'both' = sushi place also counts as Restaurant; 'specific' = cuisine wins
+    cuisineMode: 'specific', // cuisine decor replaces Restaurant (Metra-station reading: Italian/Mexican/Curry, no Restaurant)
     bridgeMode: 'named',  // 'named' | 'all' | 'off'
     maxShown: 6,          // detector shows at most this many types (nearest first)
   };
@@ -131,7 +132,8 @@
   }
   function catMatches(c, tags, cuis) {
     for (const [k, v] of c.tags) if (tags[k] === v) return true;
-    if (c.nameRe && (tags.amenity === 'fast_food' || tags.amenity === 'restaurant') && tags.name && c.nameRe.test(tags.name)) return true;
+    // name fallback when the cuisine tag is unknown (OpenFreeMap has none): only for eateries
+    if (c.nameRe && !cuis.length && (tags.amenity === 'fast_food' || tags.amenity === 'restaurant' || tags.amenity === 'cafe') && tags.name && c.nameRe.test(tags.name)) return true;
     if (c.cuisine.length && cuis.length) for (const v of c.cuisine) if (cuis.includes(v)) return true;
     return false;
   }
@@ -667,6 +669,19 @@
   }
 
   /** Every mapped place near a point (decor or not) — for calibration reports. */
+  /** Shortest distance in metres from a point to a set of segments (local flat projection). */
+  function distToSegsM(segs, lat, lon) {
+    const kx = mPerDegLon(lat), ky = M_PER_DEG_LAT;
+    let best = Infinity;
+    for (let k = 0; k < segs.length; k += 4) {
+      const ax = (segs[k + 1] - lon) * kx, ay = (segs[k] - lat) * ky, bx = (segs[k + 3] - lon) * kx, by = (segs[k + 2] - lat) * ky;
+      const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+      const t = L ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L)) : 0;
+      const px = ax + t * dx, py = ay + t * dy, d = Math.sqrt(px * px + py * py);
+      if (d < best) best = d;
+    }
+    return best;
+  }
   const REPORT_NOISE = new Set(['parking', 'parking_entrance', 'bollard', 'bench', 'atm', 'waste_basket', 'bicycle_parking', 'toilets',
     'drinking_water', 'recycling', 'vending_machine', 'gate', 'post_box', 'telephone', 'charging_station', 'shelter', 'lift_gate', 'motorcycle_parking']);
   function nearbyPlaces(store, lat, lon, r, opts) {
@@ -687,7 +702,9 @@
       for (const a of t.areas) {
         if (!bboxContains(expandBBox(a.bbox, r), lat, lon)) continue;
         const inside = rayInside(a.segs, lat, lon);
-        out.push({ d: inside ? 0 : Math.round(Math.min(r, distM(lat, lon, Math.max(a.bbox.s, Math.min(lat, a.bbox.n)), Math.max(a.bbox.w, Math.min(lon, a.bbox.e))))), name: a.tags.name || '', osm: a.tags._src + (inside ? ' (you are inside)' : ''), decor: catsFor(a.tags, 'way', 'area', opts, lat, lon) });
+        const dd = inside ? 0 : distToSegsM(a.segs, lat, lon);
+        if (dd > r) continue;
+        out.push({ d: Math.round(dd), name: a.tags.name || '', osm: a.tags._src + (inside ? ' (you are inside)' : ''), decor: catsFor(a.tags, 'way', 'area', opts, lat, lon) });
       }
     }
     for (const p of store.extra.values()) {
@@ -781,7 +798,7 @@
    * Build typed cells covering bbox for the given options.
    * Returns { grid, cells: Map(key → {key,lat,lon,corners,cats:[],src:[{cat,name,id}]}), lookup }
    */
-  function buildCellIndex(store, bbox, opts) {
+  function buildCellIndex(store, bbox, opts, areaCache) {
     opts = Object.assign({}, DEFAULT_OPTS, opts || {});
     const grid = getGrid(opts.grid);
     const typed = new Map();
@@ -851,6 +868,8 @@
     const areaCats = (a) => catsOf(a, 'area');
     const keys = cellsInBBox(grid, frame);
     for (const key of keys) {
+      const ck = areaCache ? grid.id + '|' + opts.areaRule + '|' + key : null;
+      if (ck && areaCache.has(ck)) { for (const a of areaCache.get(ck)) add(key, areaCats(a), a); continue; }
       const g = grid.cell(key);
       const probes = opts.areaRule === 'overlap'
         ? [[g.lat, g.lon], ...g.corners, ...g.corners.map((p, i) => {
@@ -868,6 +887,7 @@
           if (grid.keyOf(a.segs[0], a.segs[1]) === key) hit.set(a.id, a);
         }
       }
+      if (ck) areaCache.set(ck, [...hit.values()]);
       for (const a of hit.values()) add(key, areaCats(a), a);
     }
     // spatial lookup for detector queries
@@ -1087,16 +1107,17 @@
    *  (area rule fixed to 'overlap': readings disproved 'centre inside'). */
   function modelVariants(base) {
     const subsets = [[]];
-    for (const h of Object.keys(HYPOTHESES)) for (const sub of subsets.slice()) subsets.push(sub.concat(h));
+    for (const [h, H] of Object.entries(HYPOTHESES)) if (!H.untested) for (const sub of subsets.slice()) subsets.push(sub.concat(h));
     const out = [];
-    for (const grid of Object.keys(GRID_LABELS)) for (const radius of [100, 125, 150]) for (const hypotheses of subsets) {
-      out.push(Object.assign({}, base, { grid, areaRule: 'overlap', radius, hypotheses }));
-    }
+    // S2 L16 and the 0.00036° grid never ranked in the top 10 across 12 readings, so they are no longer tested
+    for (const grid of ['s2-17', 's2-18', 'll-0.00072']) for (const radius of [100, 125, 150]) for (const cuisineMode of ['both', 'specific'])
+      for (const hypotheses of subsets) out.push(Object.assign({}, base, { grid, areaRule: 'overlap', radius, cuisineMode, hypotheses }));
     return out;
   }
   function describeModel(o) {
     const h = (o.hypotheses || []).map((x) => HYPOTHESES[x] ? HYPOTHESES[x].label : x);
-    return `${GRID_LABELS[o.grid] || o.grid}; reach ${o.radius} m; areas: ${o.areaRule === 'center' ? 'cell centre inside' : 'any overlap'}` +
+    return `${GRID_LABELS[o.grid] || o.grid}; reach ${o.radius} m; areas: ${o.areaRule === 'center' ? 'cell centre inside' : 'any overlap'}; ` +
+      `cuisine ${o.cuisineMode === 'specific' ? 'replaces' : 'adds to'} Restaurant` +
       (h.length ? '; ' + h.join('; ') : '');
   }
   function predictAt(store, lat, lon, opts) {
@@ -1125,13 +1146,14 @@
     });
     const acc = variants.map(() => ({ sum: 0, exact: 0, details: [] }));
     const total = groups.size * Math.max(1, readings.length);
+    const areaCache = new Map(); // area hits depend only on grid + area rule, not on tag rules
     let step = 0;
     for (const list of groups.values()) {
       const maxR = Math.max(...list.map(([, o]) => o.radius));
       const base = Object.assign({}, list[0][1], { radius: maxR });
       const g = getGrid(base.grid);
       for (const r of readings) {
-        const idx = buildCellIndex(store, expandBBox({ s: r.lat, n: r.lat, w: r.lon, e: r.lon }, maxR + g.edge), base);
+        const idx = buildCellIndex(store, expandBBox({ s: r.lat, n: r.lat, w: r.lon, e: r.lon }, maxR + g.edge), base, areaCache);
         for (const [i, o] of list) {
           const d = detect(Object.assign({}, idx, { opts: o }), r.lat, r.lon);
           const pred = d.roadside ? ['roadside'] : d.shown;
@@ -1177,7 +1199,7 @@
     rayInside, segCross,
     DATA_Z, tileKeyFor, tileInfo, tilesForBBox, lonToTileX, latToTileY, tileXToLon, tileYToLat,
     decodeMVT, vtileToRecord, poiTags, cuisineQuery, parseCuisine, CUISINE_VALUES,
-    nearbyPlaces, HYPOTHESES, TOPUP_SHOPS, TOPUP_CATS, topupQuery, parseTopup, topupTags, candidateQuery, parseCandidates, tileCandidates,
+    nearbyPlaces, HYPOTHESES, distToSegsM, TOPUP_SHOPS, TOPUP_CATS, topupQuery, parseTopup, topupTags, candidateQuery, parseCandidates, tileCandidates,
     FeatureStore, buildCellIndex, detect, isolationGrid, findRegions, rankSpots, nearestSpot, distanceTransform,
     modelVariants, describeModel, predictAt, scoreReading, evaluateModels, evaluateModelsAsync, topupAroundQuery, parseTopupAround,
   };

@@ -36,9 +36,15 @@ From real detector readings (Wheaton, IL, Nov 2026):
 - **Burger Place is not all fast food**: no Burger icon 15 m from a juice bar or 47 m from a Subway, but shown
   near a McDonald's. Now `cuisine=burger` or a known burger chain name. The old rule is a testable hypothesis.
 - Small ponds 28 m away show **Waterside**, so areas count if any part of a cell overlaps them.
-- Places 116–160 m away sometimes show: calibration tests reach 100/125/150 m alongside cell size.
+- **Reach is about 125 m**, not 100: a station 119 m away, a bookshop 101 m away and a pizza place 132 m away
+  all showed. Default reach is now 125 m.
+- **A cuisine replaces Restaurant**: next to a Mexican restaurant (50 m) and a pizza place (85 m) the game showed
+  Mexican, Italian and Curry but no Restaurant. Cuisines are also guessed from obvious names ("Pizza", "Cocina",
+  "Sushi", "Ramen"…) because OpenFreeMap has no cuisine tag and the Overpass top-up often fails.
+- **Some decor has no OpenStreetMap source** (e.g. Makeup Store beside a Walgreens; Appliances Store in a strip
+  mall): probably the game's other data sources. Always check the in-game icons on arrival.
 - Under test (each improves the fit if you assume the detector keeps the *nearest* six types):
-  nail/beauty salons as Hair Salon, fast food as Restaurant, jewellery shops as Clothes Store.
+  nail/beauty salons as Hair Salon, fast food as Restaurant, jewellery shops as Clothes Store, pharmacies as Makeup.
 
 ## Files
 
