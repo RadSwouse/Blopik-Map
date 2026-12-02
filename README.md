@@ -31,6 +31,11 @@ tab logs real detector readings and scores 60 model variants against them.
 
 From real detector readings (Wheaton, IL, Nov 2026):
 
+- First confirmed pure spot: 41.8648, -88.1512 showed only Forest, which matches the tool's prediction.
+- "Noodles & Company" shows as Restaurant, not Ramen, so names containing "noodle" no longer count as Ramen.
+- Woods and parks whose edge was 97–137 m away were not detected, so the calibration again compares "any overlap" with "cell centre inside".
+- Dunkin' may count as Sweetshop. This is available as an optional rule in Settings, but it is still untested.
+
 - `shop=chocolate` counts as **Sweetshop** (shown 4 m from a Fannie May, absent 140 m away), and so does
   **ice cream** (`amenity=ice_cream`, shown 60 m from an ice-cream shop). `shop=confectionery` added too.
 - **Burger Place is not all fast food**: no Burger icon 15 m from a juice bar or 47 m from a Subway, but shown

@@ -4,7 +4,7 @@
 (function (root) {
   'use strict';
 
-  const ENGINE_VERSION = '2.6.0';
+  const ENGINE_VERSION = '2.7.0';
   const DEG = Math.PI / 180;
   const R_EARTH = 6371008.8;
   const M_PER_DEG_LAT = R_EARTH * DEG; // ~111195 m
@@ -56,7 +56,7 @@
     cat('theme_park', 'Theme Park', '🎡', 'area', ['tourism=theme_park']),
     cat('bus_stop', 'Bus Stop', '🚌', 'point', ['highway=bus_stop']),
     cat('italian', 'Italian Restaurant', '🍕', 'point', [], { cuisine: ['pizza', 'mediterranean', 'italian'], nameRe: /pizz|italia|trattoria|ristorante|osteria|pasta|domino'?s|papa john|little caesar|giordano|gino'?s east|lou malnati|olive garden|sbarro/i }),
-    cat('ramen', 'Ramen Restaurant', '🍜', 'point', [], { cuisine: ['chinese', 'noodle', 'ramen', 'udon', 'soba'], nameRe: /ramen|noodle|udon|soba|chinese|panda express|wok\b|dumpling/i }),
+    cat('ramen', 'Ramen Restaurant', '🍜', 'point', [], { cuisine: ['chinese', 'noodle', 'ramen', 'udon', 'soba'], nameRe: /ramen|udon|soba|chinese|panda express|wok\b|dumpling/i }),
     cat('bridge', 'Bridge', '🌉', 'line', ['bridge=yes']),
     cat('hotel', 'Hotel', '🏨', 'point', ['tourism=hotel']),
     cat('makeup', 'Makeup Store', '💄', 'point', ['shop=department_store']),
@@ -77,6 +77,7 @@
     fastfood_restaurant: { label: 'fast food also counts as Restaurant', cat: 'restaurant', tags: [['amenity', 'fast_food']] },
     jewelry_clothes: { label: 'jewellery shops count as Clothes Store', cat: 'clothes', tags: [['shop', 'jewelry']] },
     pharmacy_makeup: { label: 'pharmacies also count as Makeup Store', cat: 'makeup', tags: [['amenity', 'pharmacy']] },
+    donut_sweetshop: { label: "donut shops (e.g. Dunkin') count as Sweetshop", cat: 'sweetshop', tags: [], cuisine: ['donut'], nameRe: /dunkin|donut|doughnut|krispy kreme|tim hortons|shipley/i },
     fastfood_burger: { label: 'all fast food counts as Burger Place (Pikipedia rule)', cat: 'burger', tags: [['amenity', 'fast_food']], untested: true }, // disproved: no Burger 15 m from a juice bar
   };
   CATEGORIES.forEach((c, i) => {
@@ -154,7 +155,10 @@
       if (catMatches(c, tags, cuis)) { out.push(c.id); continue; }
       for (const h of opts.hypotheses || []) {
         const H = HYPOTHESES[h];
-        if (H && H.cat === c.id && H.tags.some(([k, v]) => tags[k] === v)) { out.push(c.id); break; }
+        if (!H || H.cat !== c.id) continue;
+        const eatery = tags.amenity === 'fast_food' || tags.amenity === 'restaurant' || tags.amenity === 'cafe';
+        if (H.tags.some(([k, v]) => tags[k] === v) || (H.cuisine && H.cuisine.some((v) => cuis.includes(v))) ||
+            (H.nameRe && eatery && !cuis.length && tags.name && H.nameRe.test(tags.name))) { out.push(c.id); break; }
       }
     }
     if (opts.cuisineMode === 'specific' && out.some((id) => CAT[id].cuisine.length)) {
@@ -1110,8 +1114,9 @@
     for (const [h, H] of Object.entries(HYPOTHESES)) if (!H.untested) for (const sub of subsets.slice()) subsets.push(sub.concat(h));
     const out = [];
     // S2 L16 and the 0.00036° grid never ranked in the top 10 across 12 readings, so they are no longer tested
-    for (const grid of ['s2-17', 's2-18', 'll-0.00072']) for (const radius of [100, 125, 150]) for (const cuisineMode of ['both', 'specific'])
-      for (const hypotheses of subsets) out.push(Object.assign({}, base, { grid, areaRule: 'overlap', radius, cuisineMode, hypotheses }));
+    // cuisine rule stays as set (readings: "replaces Restaurant"); it tied in every ranking so far
+    for (const grid of ['s2-17', 's2-18', 'll-0.00072']) for (const areaRule of ['overlap', 'center']) for (const radius of [100, 125, 150])
+      for (const hypotheses of subsets) out.push(Object.assign({}, base, { grid, areaRule, radius, hypotheses }));
     return out;
   }
   function describeModel(o) {

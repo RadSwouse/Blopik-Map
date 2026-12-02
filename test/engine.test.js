@@ -100,7 +100,7 @@ test('hypotheses only apply when switched on', () => {
   assert.deepStrictEqual(E.catsFor({ amenity: 'fast_food' }, 'node', 'point', Object.assign({}, O, { hypotheses: ['fastfood_restaurant'] }), 41.83, -88.1), ['restaurant']);
   assert.deepStrictEqual(E.catsFor({ amenity: 'fast_food' }, 'node', 'point', Object.assign({}, O, { hypotheses: ['fastfood_burger'] }), 41.83, -88.1), ['burger']);
   assert.deepStrictEqual(E.catsFor(E.poiTags({ class: 'shop', subclass: 'jewelry' }), 'node', 'point', Object.assign({}, O, { hypotheses: ['jewelry_clothes'] }), 41.83, -88.1), ['clothes']);
-  assert.strictEqual(E.modelVariants(O).length, 3 * 3 * 2 * 16);
+  assert.strictEqual(E.modelVariants(O).length, 3 * 2 * 3 * 32);
   assert(!E.modelVariants(O).some((v) => v.hypotheses.includes('fastfood_burger')), 'disproved rule not tested');
   assert(E.HYPOTHESES && E.HYPOTHESES.beauty_hair, 'HYPOTHESES exported for the UI');
 });
@@ -115,6 +115,9 @@ test('default: a cuisine replaces Restaurant; cuisine guessed from obvious names
   assert.deepStrictEqual(c({ amenity: 'restaurant', name: 'El Zarape' }), ['mexican']);
   assert.deepStrictEqual(c({ amenity: 'restaurant', name: "Gino's East" }), ['italian']);
   assert.deepStrictEqual(c({ amenity: 'restaurant', name: 'Luong Loi' }), ['restaurant']);
+  assert.deepStrictEqual(c({ amenity: 'restaurant', name: 'Noodles & Company' }), ['restaurant'], 'Noodles & Company is not ramen');
+  assert.deepStrictEqual(c({ amenity: 'fast_food', name: "Dunkin'" }), [], 'donut rule only when switched on');
+  assert.deepStrictEqual(E.catsFor({ amenity: 'fast_food', name: "Dunkin'" }, 'node', 'point', Object.assign({}, O, { hypotheses: ['donut_sweetshop'] }), 41.86, -88.11), ['sweetshop']);
   assert.deepStrictEqual(c({ amenity: 'restaurant', name: 'Pizza Hut', cuisine: 'burger' }), ['burger'], 'a real cuisine tag beats the name');
   assert.deepStrictEqual(c({ shop: 'books', name: 'Pizza Books' }), ['library'], 'names only matter for eateries');
   assert.strictEqual(O.radius, 125);
