@@ -100,7 +100,7 @@ test('hypotheses only apply when switched on', () => {
   assert.deepStrictEqual(E.catsFor({ amenity: 'fast_food' }, 'node', 'point', Object.assign({}, O, { hypotheses: ['fastfood_restaurant'] }), 41.83, -88.1), ['restaurant']);
   assert.deepStrictEqual(E.catsFor({ amenity: 'fast_food' }, 'node', 'point', Object.assign({}, O, { hypotheses: ['fastfood_burger'] }), 41.83, -88.1), ['burger']);
   assert.deepStrictEqual(E.catsFor(E.poiTags({ class: 'shop', subclass: 'jewelry' }), 'node', 'point', Object.assign({}, O, { hypotheses: ['jewelry_clothes'] }), 41.83, -88.1), ['clothes']);
-  assert.strictEqual(E.modelVariants(O).length, 3 * 2 * 3 * 32);
+  assert.strictEqual(E.modelVariants(O).length, 3 * 2 * 3 * 64);
   assert(!E.modelVariants(O).some((v) => v.hypotheses.includes('fastfood_burger')), 'disproved rule not tested');
   assert(E.HYPOTHESES && E.HYPOTHESES.beauty_hair, 'HYPOTHESES exported for the UI');
 });
@@ -196,6 +196,18 @@ test('cuisine top-up query + parse', () => {
   assert.deepStrictEqual(E.catsFor(E.topupTags({ shop: 'appliance' }), 'node', 'point', O, 47, -122), ['appliances']);
 });
 
+test('railway platforms count as Station only with the platform rule', () => {
+  loadAround(F.LAT0, F.LON0, 1800);
+  const recs = [...store.tiles.values()];
+  const plats = recs.flatMap((t) => t.lines).filter((l) => l.tags._platform);
+  assert(plats.length >= 1 && plats.every((l) => l.tags.name === 'Central platform 1'), 'only the rail platform is kept: ' + plats.map((l) => l.tags.name));
+  const [la, lo] = F.P(-760, 420); // ~290 m from the station point, ~15 m from the platform
+  const on = Object.assign({}, O, { hypotheses: ['platform_station'] });
+  const b = E.expandBBox({ s: la, n: la, w: lo, e: lo }, 400);
+  assert(!E.detect(E.buildCellIndex(store, b, O), la, lo).shown.includes('station'), 'no station without the rule');
+  assert(E.detect(E.buildCellIndex(store, b, on), la, lo).shown.includes('station'), 'platform gives Station');
+  assert(E.nearbyPlaces(store, la, lo, 200, on).some((x) => x.osm === 'transportation:platform' && x.decor.includes('station')), 'report lists the platform');
+});
 console.log('Cells, detector, isolation');
 test('lake detected near shore, not further north; deep inside lake in another tile', () => {
   const cats = () => ['x'];

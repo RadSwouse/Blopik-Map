@@ -34,6 +34,7 @@ From real detector readings (Wheaton, IL, Nov 2026):
 - First confirmed pure spot: 41.8648, -88.1512 showed only Forest, which matches the tool's prediction.
 - "Noodles & Company" shows as Restaurant, not Ramen, so names containing "noodle" no longer count as Ramen.
 - Woods and parks whose edge was 97–137 m away were not detected, so the calibration again compares "any overlap" with "cell centre inside".
+- Station showed up alone 152 m from Wheaton's station point, where the tool predicted Roadside. The game probably uses the whole station or its platforms, so there is now an optional rule that counts train platforms as Station.
 - Dunkin' may count as Sweetshop. This is available as an optional rule in Settings, but it is still untested.
 
 - `shop=chocolate` counts as **Sweetshop** (shown 4 m from a Fannie May, absent 140 m away), and so does

@@ -169,7 +169,7 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
 (function (root) {
   'use strict';
 
-  const ENGINE_VERSION = '2.7.0';
+  const ENGINE_VERSION = '2.8.0';
   const DEG = Math.PI / 180;
   const R_EARTH = 6371008.8;
   const M_PER_DEG_LAT = R_EARTH * DEG; // ~111195 m
@@ -242,6 +242,7 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
     fastfood_restaurant: { label: 'fast food also counts as Restaurant', cat: 'restaurant', tags: [['amenity', 'fast_food']] },
     jewelry_clothes: { label: 'jewellery shops count as Clothes Store', cat: 'clothes', tags: [['shop', 'jewelry']] },
     pharmacy_makeup: { label: 'pharmacies also count as Makeup Store', cat: 'makeup', tags: [['amenity', 'pharmacy']] },
+    platform_station: { label: 'train platforms count as Station (not just the station point)', cat: 'station', tags: [['_platform', 'yes']], shapes: ['line'] },
     donut_sweetshop: { label: "donut shops (e.g. Dunkin') count as Sweetshop", cat: 'sweetshop', tags: [], cuisine: ['donut'], nameRe: /dunkin|donut|doughnut|krispy kreme|tim hortons|shipley/i },
     fastfood_burger: { label: 'all fast food counts as Burger Place (Pikipedia rule)', cat: 'burger', tags: [['amenity', 'fast_food']], untested: true }, // disproved: no Burger 15 m from a juice bar
   };
@@ -325,6 +326,10 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
         if (H.tags.some(([k, v]) => tags[k] === v) || (H.cuisine && H.cuisine.some((v) => cuis.includes(v))) ||
             (H.nameRe && eatery && !cuis.length && tags.name && H.nameRe.test(tags.name))) { out.push(c.id); break; }
       }
+    }
+    if (role !== 'point') for (const h of opts.hypotheses || []) {
+      const H = HYPOTHESES[h];
+      if (H && H.shapes && H.shapes.includes(role) && !out.includes(H.cat) && H.tags.some(([k, v]) => tags[k] === v)) out.push(H.cat);
     }
     if (opts.cuisineMode === 'specific' && out.some((id) => CAT[id].cuisine.length)) {
       return out.filter((id) => !CAT[id].generic);
@@ -653,7 +658,7 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
   for (const c of CATEGORIES) for (const [k, v] of c.tags) if (!POI_KEY[v]) POI_KEY[v] = k;
   const STATION_SUB = new Set(['station', 'subway', 'light_rail', 'monorail']);
   const HYPO_KEY = {};
-  for (const H of Object.values(HYPOTHESES)) for (const [k, v] of H.tags) if (!POI_KEY[v]) HYPO_KEY[v] = k;
+  for (const H of Object.values(HYPOTHESES)) for (const [k, v] of H.tags) if (!POI_KEY[v] && k[0] !== '_') HYPO_KEY[v] = k;
   const WATER_CLASSES = new Set(['lake', 'river', 'pond']);
   const LANDCOVER_TAGS = { forest: ['landuse', 'forest'], wood: ['natural', 'wood'], park: ['leisure', 'park'], beach: ['natural', 'beach'] };
   const LANDUSE_TAGS = { stadium: ['leisure', 'stadium'], university: ['amenity', 'university'], college: ['amenity', 'college'], zoo: ['tourism', 'zoo'], theme_park: ['tourism', 'theme_park'] };
@@ -740,6 +745,24 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
     for (const f of ly.features) if (f.type === 3 && f.tags.class === 'aerodrome') addArea(ly.extent, f, { aeroway: 'aerodrome', _src: 'aeroway' }, 'aeroway');
     ly = L('transportation');
     for (const f of ly.features) if (f.type === 2 && f.tags.brunnel === 'bridge') addLine(ly.extent, f, { bridge: 'yes', highway: f.tags.class || '', _src: 'transportation' }, 'bridge');
+    // railway platforms (public_transport=platform → class path / subclass platform). Bus platforms share the
+    // tag, so keep only platforms lying beside a rail line in the same tile.
+    const rails = ly.features.filter((f) => (f.type === 2) && (f.tags.class === 'rail' || f.tags.class === 'transit'));
+    const near = (f) => { // a platform vertex within ~40 m of a rail segment (0.44 m per px at z14, 42°N)
+      const tol2 = 90 * 90;
+      for (const pp of f.parts) for (const [px, py] of pp) for (const r of rails) for (const rp of r.parts) for (let k = 1; k < rp.length; k++) {
+        const [ax, ay] = rp[k - 1], [bx, by] = rp[k], dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+        const u = L ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L)) : 0;
+        const ex = ax + u * dx - px, ey = ay + u * dy - py;
+        if (ex * ex + ey * ey < tol2) return true;
+      }
+      return false;
+    };
+    for (const f of ly.features) {
+      if (f.tags.subclass !== 'platform' || (f.type !== 2 && f.type !== 3) || !near(f)) continue;
+      addLine(ly.extent, f, { _platform: 'yes', railway: 'platform', name: f.tags.name || '', _src: 'transportation:platform' }, 'platform');
+    }
+    for (const f of rails) addLine(ly.extent, f, { railway: f.tags.class, _src: 'transportation:' + f.tags.class, _reportOnly: true }, 'rail');
     ly = L('transportation_name');
     for (const f of ly.features) if (f.type === 2 && f.tags.brunnel === 'bridge' && f.tags.name) addLine(ly.extent, f, { bridge: 'yes', name: f.tags.name, _src: 'transportation_name' }, 'bridgename');
     return rec;
@@ -867,6 +890,11 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
       for (const p of t.topup || []) {
         const d = distM(lat, lon, p.lat, p.lon); if (d > r) continue;
         out.push({ d: Math.round(d), name: p.tags.name || '', osm: 'overpass ' + ['shop', 'cuisine'].filter((k2) => p.tags[k2]).map((k2) => k2 + '=' + p.tags[k2]).join(' '), decor: catsFor(p.tags, 'node', 'point', opts, lat, lon).filter((id) => TOPUP_CATS.has(id)) });
+      }
+      for (const l of t.lines || []) {
+        if (l.tags.bridge || !bboxContains(expandBBox(l.bbox, r), lat, lon)) continue;
+        const dd = distToSegsM(l.segs, lat, lon); if (dd > r) continue;
+        out.push({ d: Math.round(dd), name: l.tags.name || '', osm: l.tags._src, decor: catsFor(l.tags, 'way', 'line', opts, lat, lon) });
       }
       for (const a of t.areas) {
         if (!bboxContains(expandBBox(a.bbox, r), lat, lon)) continue;
@@ -1016,10 +1044,10 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
       if (cats.length) add(grid.keyOf(p.lat, p.lon), cats, p);
     }
     // lines (bridges): sample along each segment
-    if (opts.bridgeMode !== 'off') {
+    {
       const stepDeg = grid.step / M_PER_DEG_LAT;
       for (const l of store.index().lines) {
-        if (!bboxOverlap(l.bbox, frame)) continue;
+        if (l.tags._reportOnly || !bboxOverlap(l.bbox, frame)) continue;
         const cats = catsOf(l, 'line');
         if (!cats.length) continue;
         const s = l.segs;
@@ -1867,7 +1895,7 @@ window.PB_ICONS = {"airport": "data:image/webp;base64,UklGRgQCAABXRUJQVlA4TPcBAA
   const E = window.PBEngine;
   const $ = (s) => document.querySelector(s);
   const html = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const APP_VERSION = '2.7.0';
+  const APP_VERSION = '2.8.0';
   // Official decor icons (Pikipedia), inlined by build.py; emoji is the fallback
   const ICONS = window.PB_ICONS || {};
   const ICON_IMG = {};

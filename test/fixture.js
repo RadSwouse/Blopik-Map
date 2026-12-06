@@ -33,6 +33,10 @@ W.transportation.push({ type: 2, tags: { class: 'minor' }, parts: [[P(60, -3000)
 W.transportation.push({ type: 2, tags: { class: 'primary', brunnel: 'bridge' }, parts: [[P(700, 300), P(720, 300)]] });
 W.transportation.push({ type: 2, tags: { class: 'path', brunnel: 'bridge' }, parts: [[P(-700, 500), P(-690, 500)]] });
 W.transportation_name.push({ type: 2, tags: { class: 'primary', brunnel: 'bridge', name: 'Big Bridge' }, parts: [[P(700, 300), P(720, 300)]] });
+// railway along y = 400 with a long platform 130–330 m west of the station point; a bus platform far from rails
+W.transportation.push({ type: 2, tags: { class: 'rail', subclass: 'rail' }, parts: [[P(-1500, 400), P(-100, 400)]] });
+W.transportation.push({ type: 2, tags: { class: 'path', subclass: 'platform', name: 'Central platform 1' }, parts: [[P(-800, 408), P(-600, 408)]] });
+W.transportation.push({ type: 2, tags: { class: 'path', subclass: 'platform' }, parts: [[P(1500, 900), P(1520, 900)]] });
 W.building.push({ type: 3, tags: {}, parts: rect(-230, 100, -170, 140) });
 // big lake to the south (north shore at y = -400) and a huge forest far north
 W.water.push({ type: 3, tags: { class: 'lake' }, parts: rect(-15000, -8000, 15000, -400) });
