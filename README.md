@@ -35,6 +35,8 @@ From real detector readings (Wheaton, IL, Nov 2026):
 - "Noodles & Company" shows as Restaurant, not Ramen, so names containing "noodle" no longer count as Ramen.
 - Woods and parks whose edge was 97–137 m away were not detected, so the calibration again compares "any overlap" with "cell centre inside".
 - Station showed up alone 152 m from Wheaton's station point, where the tool predicted Roadside. The game probably uses the whole station or its platforms, so there is now an optional rule that counts train platforms as Station.
+- The platform rule worked: with it, the tool predicted the solo-Station reading exactly.
+- At Danada Square East, Appliances showed up with no matching map entry. The best estimate for its source is about 41.83069, -88.10336, give or take about 50 m. Verizon is the only phone or electronics shop there, so "phone shops count as Appliances" is now tested too.
 - Dunkin' may count as Sweetshop. This is available as an optional rule in Settings, but it is still untested.
 
 - `shop=chocolate` counts as **Sweetshop** (shown 4 m from a Fannie May, absent 140 m away), and so does

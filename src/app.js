@@ -4,7 +4,7 @@
   const E = window.PBEngine;
   const $ = (s) => document.querySelector(s);
   const html = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const APP_VERSION = '2.8.0';
+  const APP_VERSION = '2.9.0';
   // Official decor icons (Pikipedia), inlined by build.py; emoji is the fallback
   const ICONS = window.PB_ICONS || {};
   const ICON_IMG = {};

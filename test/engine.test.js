@@ -100,7 +100,8 @@ test('hypotheses only apply when switched on', () => {
   assert.deepStrictEqual(E.catsFor({ amenity: 'fast_food' }, 'node', 'point', Object.assign({}, O, { hypotheses: ['fastfood_restaurant'] }), 41.83, -88.1), ['restaurant']);
   assert.deepStrictEqual(E.catsFor({ amenity: 'fast_food' }, 'node', 'point', Object.assign({}, O, { hypotheses: ['fastfood_burger'] }), 41.83, -88.1), ['burger']);
   assert.deepStrictEqual(E.catsFor(E.poiTags({ class: 'shop', subclass: 'jewelry' }), 'node', 'point', Object.assign({}, O, { hypotheses: ['jewelry_clothes'] }), 41.83, -88.1), ['clothes']);
-  assert.strictEqual(E.modelVariants(O).length, 3 * 2 * 3 * 64);
+  assert.strictEqual(E.modelVariants(O).length, 2 * 2 * 2 * 128);
+  assert.deepStrictEqual(E.catsFor(E.poiTags({ class: 'shop', subclass: 'mobile_phone' }), 'node', 'point', Object.assign({}, O, { hypotheses: ['phone_appliances'] }), 41.83, -88.1), ['appliances']);
   assert(!E.modelVariants(O).some((v) => v.hypotheses.includes('fastfood_burger')), 'disproved rule not tested');
   assert(E.HYPOTHESES && E.HYPOTHESES.beauty_hair, 'HYPOTHESES exported for the UI');
 });

@@ -4,7 +4,7 @@
 (function (root) {
   'use strict';
 
-  const ENGINE_VERSION = '2.8.0';
+  const ENGINE_VERSION = '2.9.0';
   const DEG = Math.PI / 180;
   const R_EARTH = 6371008.8;
   const M_PER_DEG_LAT = R_EARTH * DEG; // ~111195 m
@@ -78,6 +78,7 @@
     jewelry_clothes: { label: 'jewellery shops count as Clothes Store', cat: 'clothes', tags: [['shop', 'jewelry']] },
     pharmacy_makeup: { label: 'pharmacies also count as Makeup Store', cat: 'makeup', tags: [['amenity', 'pharmacy']] },
     platform_station: { label: 'train platforms count as Station (not just the station point)', cat: 'station', tags: [['_platform', 'yes']], shapes: ['line'] },
+    phone_appliances: { label: 'phone shops (e.g. Verizon) count as Appliances Store', cat: 'appliances', tags: [['shop', 'mobile_phone']] },
     donut_sweetshop: { label: "donut shops (e.g. Dunkin') count as Sweetshop", cat: 'sweetshop', tags: [], cuisine: ['donut'], nameRe: /dunkin|donut|doughnut|krispy kreme|tim hortons|shipley/i },
     fastfood_burger: { label: 'all fast food counts as Burger Place (Pikipedia rule)', cat: 'burger', tags: [['amenity', 'fast_food']], untested: true }, // disproved: no Burger 15 m from a juice bar
   };
@@ -1143,7 +1144,8 @@
     const out = [];
     // S2 L16 and the 0.00036° grid never ranked in the top 10 across 12 readings, so they are no longer tested
     // cuisine rule stays as set (readings: "replaces Restaurant"); it tied in every ranking so far
-    for (const grid of ['s2-17', 's2-18', 'll-0.00072']) for (const areaRule of ['overlap', 'center']) for (const radius of [100, 125, 150])
+    // S2 L17 and reach 100 m stopped ranking first once 17+ readings were in (Dec 2026)
+    for (const grid of ['s2-18', 'll-0.00072']) for (const areaRule of ['overlap', 'center']) for (const radius of [125, 150])
       for (const hypotheses of subsets) out.push(Object.assign({}, base, { grid, areaRule, radius, hypotheses }));
     return out;
   }
