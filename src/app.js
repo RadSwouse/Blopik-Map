@@ -4,7 +4,7 @@
   const E = window.PBEngine;
   const $ = (s) => document.querySelector(s);
   const html = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const APP_VERSION = '2.9.0';
+  const APP_VERSION = '3.0.0';
   // Official decor icons (Pikipedia), inlined by build.py; emoji is the fallback
   const ICONS = window.PB_ICONS || {};
   const ICON_IMG = {};
@@ -420,9 +420,9 @@
     clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('on'), ms || 2600);
   }
   function catLabel(id) { return id === 'roadside' ? ic('roadside') + ' Roadside' : `${ic(id)} ${html(E.CAT[id].name)}`; }
-  function fmtDist(m) { return m < 1000 ? Math.round(m) + ' m' : (m / 1000).toFixed(1) + ' km'; }
+  function fmtDist(m) { return m < 1000 ? Math.round(m) + ' m' : m < 100000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m / 1000).toLocaleString('en-US') + ' km'; }
   function refPoint() { return state.me || { lat: map.lat, lon: map.lon }; }
-  function dirLink(lat, lon) { return `https://www.google.com/maps/dir/?api=1&destination=${lat.toFixed(6)},${lon.toFixed(6)}&travelmode=walking`; }
+  function dirLink(lat, lon, mode) { return `https://www.google.com/maps/dir/?api=1&destination=${lat.toFixed(6)},${lon.toFixed(6)}&travelmode=${mode || 'walking'}`; }
 
   function renderAll() { renderPickLabel(); renderSpots(); renderDetector(); renderLegend(); if (state.tab === 'calibrate') renderCalibrate(); }
   function renderPickLabel() {
@@ -510,19 +510,100 @@
     const n = state.nearest, c = E.CAT[state.target];
     let out = `<div class="row" style="margin:2px 0 8px"><button class="btn primary sm" id="findNearest" ${n && n.busy ? 'disabled' : ''}>📍 Find nearest</button>
       ${n && n.busy ? '<button class="btn sm" id="stopNearest">Stop</button>' : `<span class="muted small">${state.me ? 'from your location' : 'from the map centre (tap ◎ to use GPS)'}</span>`}</div>`;
-    if (!n) return out;
-    if (n.busy) return out + `<div class="card"><span class="muted small">⏳ ${html(n.msg)}</span></div>`;
-    if (n.error) return out + `<div class="card"><span class="small">⚠️ ${html(n.error)}</span></div>`;
+    if (!n) return out + farHtml();
+    if (n.busy) return out + `<div class="card"><span class="muted small">⏳ ${html(n.msg)}</span></div>` + farHtml();
+    if (n.error) return out + `<div class="card"><span class="small">⚠️ ${html(n.error)}</span></div>` + farHtml();
     const sp = n.spot;
     const note = n.note ? `<div class="muted small" style="margin-top:6px">${html(n.note)}</div>` : '';
-    if (!sp) return out + `<div class="card"><span class="small">${n.stopped ? 'Search stopped.' : `No ${ic(c.id)} ${html(c.name)} spot found within ${fmtDist(n.radius)}.`}</span>${note}</div>`;
+    if (!sp) return out + `<div class="card"><span class="small">${n.stopped ? 'Search stopped.' : `No ${ic(c.id)} ${html(c.name)} spot found within ${fmtDist(n.radius)}.`}</span>${note}</div>` + farHtml();
     const others = sp.level === 0 ? '' : ` (+${sp.level} other type${sp.level > 1 ? 's' : ''})`;
     return out + `<div class="card ${sp.level === 0 ? 'pure' : ''}"><div class="spot-h"><span class="num l${Math.min(3, sp.level)}">📍</span>
       <span>${sp.level === 0 ? `Nearest spot with only ${ic(c.id)}` : `No pure spot found${n.radius ? ' within ' + fmtDist(n.radius) : ''}. Nearest with fewest others${others}`}</span></div>
       <div class="muted small" style="margin:4px 0 8px">${fmtDist(sp.distance)} away · safe zone ±${Math.round(sp.safe)} m${sp.name ? ' · near ' + html(sp.name) : ''}</div>
-      <div class="row"><button class="btn sm" id="nearShow">Show</button><a class="btn sm" href="${dirLink(sp.lat, sp.lon)}" target="_blank" rel="noopener">Walk there ↗</a></div>${note}</div>`;
+      <div class="row"><button class="btn sm" id="nearShow">Show</button><a class="btn sm" href="${dirLink(sp.lat, sp.lon, sp.distance > 20000 ? 'driving' : 'walking')}" target="_blank" rel="noopener">${sp.distance > 20000 ? 'Directions' : 'Walk there'} ↗</a></div>${note}</div>` + farHtml();
+  }
+  // ---- far search: rare types hundreds of km away ----
+  let farToken = 0;
+  function farHtml() {
+    const f = state.far, c = E.CAT[state.target];
+    if (!c || c.kind === 'line') return '';
+    let out = `<div class="row" style="margin:10px 0 6px"><button class="btn sm" id="farSearch" ${f && f.busy ? 'disabled' : ''}>🌍 Far search</button>
+      ${f && f.busy ? '<button class="btn sm" id="stopFar">Stop</button>' : `<span class="muted small">up to ${E.FAR_RINGS_KM[E.FAR_RINGS_KM.length - 1].toLocaleString('en-US')} km, for rare types</span>`}</div>`;
+    if (!f) return out;
+    if (f.busy) return out + `<div class="card"><span class="muted small">⏳ ${html(f.msg)}</span></div>`;
+    if (f.error) return out + `<div class="card"><span class="small">⚠️ ${html(f.error)}</span></div>`;
+    if (!f.list.length) return out + `<div class="card"><span class="small">No ${ic(c.id)} ${html(c.name)} found within ${fmtDist(f.radius)}.</span>${f.note ? `<div class="muted small" style="margin-top:6px">${html(f.note)}</div>` : ''}</div>`;
+    out += `<div class="card"><div class="small" style="margin-bottom:6px">Nearest ${ic(c.id)} ${html(c.name)} places (${html(f.source)}):</div>`;
+    out += f.list.slice(0, f.shown || 8).map((x, i) => `<div class="row far-item" style="justify-content:space-between;margin:4px 0;gap:6px">
+      <span class="small" style="flex:1;min-width:0">${html(x.name || '(no name)')}${x.ele != null ? ` <span class="muted">${x.ele.toLocaleString('en-US')} m</span>` : ''}<br><span class="muted">${fmtDist(x.d)}</span></span>
+      <button class="btn sm" data-far-show="${i}">Show</button><button class="btn sm" data-far-check="${i}">Find spot</button></div>`).join('');
+    if (f.list.length > (f.shown || 8)) out += `<button class="btn sm" id="farMore" style="margin-top:4px">Show more</button>`;
+    out += `<div class="muted small" style="margin-top:6px">“Find spot” loads that area and looks for a spot where only ${html(c.name)} shows.${f.note ? ' ' + html(f.note) : ''}</div></div>`;
+    return out;
+  }
+  async function farSearch() {
+    const t = state.target; if (!t) return;
+    const token = ++farToken, live = () => token === farToken;
+    const c = E.CAT[t], origin = refPoint();
+    const set = (o) => { if (live()) { state.far = o; renderSpots(); } };
+    let note = '';
+    for (const km of E.FAR_RINGS_KM) {
+      const wait = cuisineQ.cooldownUntil - Date.now();
+      if (wait > 0) {
+        for (let s = Math.ceil(wait / 1000); s > 0; s--) { if (!live()) return; set({ busy: true, msg: `Waiting ${s} s for the place-list server…` }); await new Promise((r) => setTimeout(r, 1000)); }
+      }
+      set({ busy: true, msg: `Looking for ${c.name} within ${km.toLocaleString('en-US')} km… (big areas can take a minute)` });
+      try {
+        const list = E.parseFar(await overpassOnce(E.farQuery(t, origin.lat, origin.lon, km * 1000), 190000), t, origin.lat, origin.lon, state.opts, 40);
+        if (!live()) return;
+        // a box reaches further in its corners: only trust places inside the circle unless it's the last ring
+        const inCircle = list.filter((x) => x.d <= km * 1000);
+        if (inCircle.length || (list.length && km === E.FAR_RINGS_KM[E.FAR_RINGS_KM.length - 1])) {
+          set({ list, source: 'OpenStreetMap', radius: km * 1000, note }); return;
+        }
+      } catch (e) {
+        if (!live()) return;
+        note = `The place-list server stopped at ${km.toLocaleString('en-US')} km (${e.message}), so these come from place-name search and may miss unnamed places.`;
+        break;
+      }
+      if (km === E.FAR_RINGS_KM[E.FAR_RINGS_KM.length - 1]) { set({ list: [], radius: km * 1000, note }); return; }
+    }
+    // backup: Photon place search filtered to the type
+    const pts = [];
+    const urls = E.farPhotonUrls(t, origin.lat, origin.lon);
+    for (let i = 0; i < urls.length; i++) {
+      if (!live()) return;
+      set({ busy: true, msg: `Searching place names (${i + 1} of ${urls.length})…` });
+      const wait = 1100 - (Date.now() - lastGeo); if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      lastGeo = Date.now();
+      try { pts.push(...E.parsePhotonFar(await fetchJson(urls[i], 15000), t, origin.lat, origin.lon, state.opts, 50)); } catch (e) { /* try the next word */ }
+    }
+    if (!live()) return;
+    const list = E.farList(pts.map((x) => ({ lat: x.lat, lon: x.lon, tags: Object.assign({ name: x.name, ele: x.ele }, Object.fromEntries(E.CAT[t].tags.slice(0, 1))) })), t, origin.lat, origin.lon, state.opts, 40);
+    set({ list, source: 'place-name search', radius: 20000000, note: note || 'Place-name search only finds named places.' });
+  }
+  async function farCheck(i) {
+    const f = state.far, cand = f && f.list[i]; if (!cand) return;
+    const t = state.target, c = E.CAT[t], origin = refPoint();
+    const token = ++nearestToken, live = () => token === nearestToken;
+    state.nearest = { busy: true, msg: `Loading the area around ${cand.name || 'that ' + c.name} (${fmtDist(cand.d)} away)…` }; renderSpots();
+    try {
+      const r = await checkAround(t, origin, cand);
+      if (!live()) return;
+      if (r.err) throw new Error(`Couldn't load the map there (${r.err.message || r.err})`);
+      const spot = r.pure || r.fb;
+      if (spot) spot.name = cand.name;
+      state.nearest = { spot, radius: null, note: spot ? (r.pure ? '' : `No spot near ${cand.name || 'it'} has ${c.name} alone; this one has the fewest others. Try another place in the list.`) : `Nothing usable near ${cand.name || 'it'}; try another place in the list.` };
+      renderSpots();
+      if (spot) showNearest(); else frame(cand.lat, cand.lon, 15);
+    } catch (e) { if (live()) { state.nearest = { error: e.message || String(e) }; renderSpots(); } }
   }
   function bindNearest(el) {
+    const fs = el.querySelector('#farSearch'); if (fs) fs.onclick = farSearch;
+    const sf = el.querySelector('#stopFar'); if (sf) sf.onclick = () => { farToken++; state.far = null; renderSpots(); };
+    const fm = el.querySelector('#farMore'); if (fm) fm.onclick = () => { state.far.shown = (state.far.shown || 8) + 8; renderSpots(); };
+    el.querySelectorAll('[data-far-show]').forEach((b) => b.onclick = () => { const x = state.far.list[+b.dataset.farShow]; if (innerWidth < 900) setSheet(0.3); frame(x.lat, x.lon, 15); });
+    el.querySelectorAll('[data-far-check]').forEach((b) => b.onclick = () => farCheck(+b.dataset.farCheck));
     const b = el.querySelector('#findNearest'); if (b) b.onclick = findNearest;
     const st = el.querySelector('#stopNearest'); if (st) st.onclick = () => { nearestToken++; state.nearest = { stopped: true, spot: state.nearest && state.nearest.best || null }; renderSpots(); };
     const s2 = el.querySelector('#nearShow'); if (s2) s2.onclick = () => showNearest();
@@ -534,10 +615,10 @@
     setProbe(sp.lat, sp.lon, false);
   }
   /** One polite Overpass request (shares the top-up cooldown). */
-  async function overpassOnce(query) {
+  async function overpassOnce(query, ms) {
     if (cuisineQ.cooldownUntil > Date.now()) throw new Error('Overpass busy (cooling down)');
     const ep = CUISINE_ENDPOINTS[cuisineQ.epIndex % CUISINE_ENDPOINTS.length];
-    const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 40000);
+    const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), ms || 40000);
     try {
       const res = await fetch(ep, { method: 'POST', signal: ctl.signal, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(query) });
       if (!res.ok) throw new Error(ep.split('/')[2] + ' answered HTTP ' + res.status);
@@ -998,7 +1079,7 @@
   function renderHelp() {
     $('#p-help').innerHTML = `<h3>How it works</h3>
       <p class="small">The game decides a seedling's decor from the map <b>cell</b> it was found in. The detector looks at every cell whose <b>centre</b> is within <b>100 m</b> of you and shows the decor types in those cells. One seedling is always one of the shown types. So if only one type is in range, that seedling is guaranteed to be that type.</p>
-      <p class="small">This tool loads OpenStreetMap data for the area from OpenFreeMap's ready-made map files (fast, no limits). It works out each cell's decor types, then tests every point on the map to see which types the detector would list there. <b>📍 Find nearest</b> finds the closest spot where only your chosen type shows. It checks everything within 2 km of you, then (deep search) goes through every place of that type within 25 km, nearest first, until one works; press Stop any time. <b>🔍</b> jumps to an address, place name or coordinates.</p>
+      <p class="small">This tool loads OpenStreetMap data for the area from OpenFreeMap's ready-made map files (fast, no limits). It works out each cell's decor types, then tests every point on the map to see which types the detector would list there. <b>📍 Find nearest</b> finds the closest spot where only your chosen type shows. It checks everything within 2 km of you, then (deep search) goes through every place of that type within 25 km, nearest first, until one works; press Stop any time. <b>🌍 Far search</b> is for rare types like Mountain, Beach, Zoo or Theme Park: it looks further and further out (up to 3,000 km) and lists the nearest places of that type; tap <b>Find spot</b> on one to check it. <b>🔍</b> jumps to an address, place name or coordinates.</p>
       <h3>Colours</h3>
       <p class="small"><b style="color:${LEVEL_COLORS[0]}">Green</b>: only your decor type in range. <b style="color:#a16207">Yellow</b>/<b style="color:${LEVEL_COLORS[2]}">orange</b>/<b style="color:${LEVEL_COLORS[3]}">red</b>: 1/2/3+ other types too. Uncoloured: your type is out of range. Cells with your type are outlined green; other decor cells are grey.</p>
       <h3>Tips in the game</h3>
@@ -1037,6 +1118,7 @@
   function setTarget(id) {
     state.target = id;
     state.nearest = null; nearestToken++;
+    state.far = null; farToken++;
     runTarget(); persist(); renderAll(); map.redraw(); showTab('spots');
     if (map.zoom < MIN_LOAD_ZOOM) toast('Zoom in to search');
     analyze();

@@ -161,6 +161,22 @@ const HTML = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
     await page.screenshot({ path: `${OUT}/${vp.name}-9-deep.png` });
     aroundBusy = false;
 
+    // far search: Mountain (one peak 250 km north)
+    await page.evaluate(([la, lo]) => window.PBApp.map.setView(la, lo, 16.4), [F.LAT0, F.LON0]);
+    await page.waitForTimeout(500);
+    await page.click('#pick'); await page.fill('#pickSearch', 'mountain'); await page.click('.pi[data-id="mountain"]');
+    await page.waitForTimeout(400);
+    await page.click('#tabs button[data-tab="spots"]');
+    await page.click('#farSearch');
+    await page.waitForFunction(() => { const f = window.PBApp.state.far; return f && !f.busy; }, null, { timeout: 120000 });
+    const farList = await page.evaluate(() => window.PBApp.state.far.list.map((x) => [x.name, Math.round(x.d / 1000)]));
+    await page.screenshot({ path: `${OUT}/${vp.name}-10-far.png` });
+    await page.click('[data-far-check="0"]');
+    await page.waitForFunction(() => { const n = window.PBApp.state.nearest; return n && !n.busy; }, null, { timeout: 120000 });
+    await page.waitForTimeout(800);
+    const farSpot = await page.evaluate(() => { const n = window.PBApp.state.nearest; return n.error ? { error: n.error } : n.spot ? { level: n.spot.level, km: Math.round(n.spot.distance / 1000), name: n.spot.name } : { none: n.note }; });
+    await page.screenshot({ path: `${OUT}/${vp.name}-11-farspot.png` });
+
     // address search: results list → pick one
     await page.evaluate(() => window.PBApp.map.setView(10, 10, 16));
     await page.click('#btnSearch');
@@ -230,7 +246,7 @@ const HTML = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
     await page.waitForTimeout(700);
     const zoomMsg = await page.textContent('#status');
 
-    results.push({ vp: vp.name, tileCalls, overpassCalls, spots: spots.slice(0, 4), badge, det2, calTop, nearest, sushiWait, deepResult, search, rep, zoomMsg, errors: errors.filter((e) => !/429/.test(e)) });
+    results.push({ vp: vp.name, farList, farSpot, tileCalls, overpassCalls, spots: spots.slice(0, 4), badge, det2, calTop, nearest, sushiWait, deepResult, search, rep, zoomMsg, errors: errors.filter((e) => !/429/.test(e)) });
     await ctx.close();
   }
   await browser.close();

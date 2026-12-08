@@ -209,6 +209,24 @@ test('railway platforms count as Station only with the platform rule', () => {
   assert(E.detect(E.buildCellIndex(store, b, on), la, lo).shown.includes('station'), 'platform gives Station');
   assert(E.nearbyPlaces(store, la, lo, 200, on).some((x) => x.osm === 'transportation:platform' && x.decor.includes('station')), 'report lists the platform');
 });
+test('far search: box query for any shape, nearest-first distinct list, Photon parse', () => {
+  const q = E.farQuery('beach', 41.86, -88.1, 300000);
+  assert(q.includes('nwr["natural"="beach"](') && q.includes('out tags center qt') && q.includes('[timeout:120]'), q);
+  assert(E.farQuery('mountain', 89, 179, 3000000).includes('85.0000,180.0000'), 'box clamped');
+  assert.strictEqual(E.farQuery('bridge', 41, -88, 1000), null);
+  const l = E.parseFar({ elements: [
+    { type: 'node', id: 1, lat: 40.2547, lon: -105.6157, tags: { natural: 'peak', name: 'Longs Peak', ele: '4346' } },
+    { type: 'node', id: 2, lat: 40.2550, lon: -105.6160, tags: { natural: 'peak' } },
+    { type: 'node', id: 3, lat: 43.0, lon: -88.0, tags: { natural: 'peak', name: 'Near Hill' } },
+    { type: 'way', id: 4, center: { lat: 42.0, lon: -87.6 }, tags: { natural: 'beach', name: 'Not a peak' } }] }, 'mountain', 41.86, -88.1);
+  assert.deepStrictEqual(l.map((x) => x.name), ['Near Hill', 'Longs Peak'], 'nearest first, clusters merged, other types dropped');
+  assert.strictEqual(l[1].ele, 4346);
+  const u = E.farPhotonUrls('mountain', 41.86, -88.1);
+  assert(u.length >= 2 && u[0].includes('osm_tag=natural%3Apeak'));
+  const ph = E.parsePhotonFar({ features: [{ geometry: { coordinates: [-87.6, 42.0] }, properties: { name: 'Zoo X', osm_key: 'tourism', osm_value: 'zoo' } },
+    { geometry: { coordinates: [-87.7, 42.1] }, properties: { name: 'Shop', osm_key: 'shop', osm_value: 'gift' } }] }, 'zoo', 41.86, -88.1);
+  assert.deepStrictEqual(ph.map((x) => x.name), ['Zoo X']);
+});
 console.log('Cells, detector, isolation');
 test('lake detected near shore, not further north; deep inside lake in another tile', () => {
   const cats = () => ['x'];

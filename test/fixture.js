@@ -37,6 +37,8 @@ W.transportation_name.push({ type: 2, tags: { class: 'primary', brunnel: 'bridge
 W.transportation.push({ type: 2, tags: { class: 'rail', subclass: 'rail' }, parts: [[P(-1500, 400), P(-100, 400)]] });
 W.transportation.push({ type: 2, tags: { class: 'path', subclass: 'platform', name: 'Central platform 1' }, parts: [[P(-800, 408), P(-600, 408)]] });
 W.transportation.push({ type: 2, tags: { class: 'path', subclass: 'platform' }, parts: [[P(1500, 900), P(1520, 900)]] });
+// a lone mountain 250 km north (for far search)
+W.mountain_peak.push({ type: 1, tags: { class: 'peak', name: 'Test Peak', ele: 1234 }, parts: [[P(0, 250000)]] });
 W.building.push({ type: 3, tags: {}, parts: rect(-230, 100, -170, 140) });
 // big lake to the south (north shore at y = -400) and a huge forest far north
 W.water.push({ type: 3, tags: { class: 'lake' }, parts: rect(-15000, -8000, 15000, -400) });
@@ -144,9 +146,17 @@ const cuisineNodes = [
   { type: 'node', id: 9001, lat: P(-250, -120)[0], lon: P(-250, -120)[1], tags: { amenity: 'restaurant', cuisine: 'sushi;japanese', name: 'Sushi Go' } },
   { type: 'node', id: 9002, lat: P(-900, 300)[0], lon: P(-900, 300)[1], tags: { amenity: 'restaurant', cuisine: 'pizza', name: 'Slice' } },
 ];
+const farNodes = [
+  { type: 'node', id: 9101, lat: P(0, 250000)[0], lon: P(0, 250000)[1], tags: { natural: 'peak', name: 'Test Peak', ele: '1234' } },
+];
 let overpassRequests = 0;
 function respond(query) {
   overpassRequests++;
+  if (/"natural"="peak"/.test(query)) {
+    const m0 = query.match(/\((-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\)/);
+    const b0 = { s: +m0[1], w: +m0[2], n: +m0[3], e: +m0[4] };
+    return { version: 0.6, generator: 'fixture', elements: farNodes.filter((n) => E.bboxContains(b0, n.lat, n.lon)) };
+  }
   const want = (n) => {
     const t = n.tags;
     const cu = /cuisine/.test(query) && t.cuisine && E.cuisineList(t).some((c) => query.includes(c));

@@ -27,6 +27,12 @@ The cell grid isn't published. The default is **S2 level 17**: about 6 of those 
 fit in the 100 m range, which matches the detector's 6–7 icon limit. The **Calibrate**
 tab logs real detector readings and scores 60 model variants against them.
 
+## Far search
+
+Rare types such as Mountain, Beach, Zoo and Theme Park can be hundreds of km away. **🌍 Far search** asks OpenStreetMap's Overpass server for every place of the type in boxes that grow outward: 40, 120, 300, 700, 1,500 and 3,000 km. It stops at the first box with results and lists the nearest places with their distance, and elevation for peaks. If Overpass is busy, it falls back to Photon place-name search, which finds only named places. **Find spot** loads the area around a listed place and finds a spot where only that type shows.
+
+Mountain decor is matched to any `natural=peak` in OpenStreetMap, including small hills. The game might need a bigger peak, so check what the detector shows before travelling far.
+
 ## Calibration findings
 
 From real detector readings (Wheaton, IL, Nov 2026):

@@ -680,6 +680,69 @@
     }
     return out.sort((a, b) => a.d - b.d);
   }
+  // ---------------------------------------------------------------------------
+  // Far search: rare types (Mountain, Beach, Zoo, Theme Park…) that may be
+  // hundreds of km away. Overpass boxes growing outward; Photon as a backup.
+  // ---------------------------------------------------------------------------
+  const FAR_RINGS_KM = [40, 120, 300, 700, 1500, 3000];
+  const FAR_TERMS = { beach: ['beach'], zoo: ['zoo'], theme_park: ['amusement park', 'theme park', 'six flags', 'fun park'],
+    mountain: ['mount', 'peak', 'mountain', 'butte'], aquarium: ['aquarium'], airport: ['airport'], stadium: ['stadium'] };
+  function farBBox(lat, lon, radiusM) {
+    const b = expandBBox({ s: lat, n: lat, w: lon, e: lon }, radiusM);
+    return { s: Math.max(-85, b.s), n: Math.min(85, b.n), w: Math.max(-180, b.w), e: Math.min(180, b.e) };
+  }
+  /** One Overpass query for every place of the type in a box radiusM around the point (any shape). */
+  function farQuery(target, lat, lon, radiusM) {
+    const c = CAT[target];
+    if (!c || c.kind === 'line') return null;
+    const b = farBBox(lat, lon, radiusM);
+    const bb = `(${b.s.toFixed(4)},${b.w.toFixed(4)},${b.n.toFixed(4)},${b.e.toFixed(4)})`;
+    const parts = c.tags.map(([k, v]) => `nwr["${k}"="${v}"]${bb};`);
+    if (c.cuisine.length) parts.push(`nwr["cuisine"~"${c.cuisine.join('|')}"]${bb};`);
+    const to = radiusM > 600000 ? 180 : radiusM > 150000 ? 120 : 60;
+    return `[out:json][timeout:${to}];(${parts.join('')});out tags center qt;`;
+  }
+  /** Nearest-first list of distinct places (one per ~2 km cluster). */
+  function farList(points, target, lat, lon, opts, max) {
+    opts = Object.assign({}, DEFAULT_OPTS, opts || {});
+    const all = [];
+    for (const p of points) {
+      if (!catsFor(p.tags, 'node', 'point', opts, p.lat, p.lon).includes(target)) continue;
+      const ele = parseFloat(p.tags.ele);
+      all.push({ lat: p.lat, lon: p.lon, name: p.tags.name || '', ele: isFinite(ele) ? Math.round(ele) : null, d: distM(lat, lon, p.lat, p.lon) });
+    }
+    all.sort((a, b) => a.d - b.d);
+    const out = [];
+    for (const x of all) {
+      const dup = out.find((y) => distM(x.lat, x.lon, y.lat, y.lon) < 2000);
+      if (dup) { if (!dup.name && x.name) dup.name = x.name; continue; }
+      out.push(x);
+      if (out.length >= (max || 25)) break;
+    }
+    return out;
+  }
+  function parseFar(json, target, lat, lon, opts, max) { return farList(elementsToPoints(json, 'far:'), target, lat, lon, opts, max); }
+  /** Photon (komoot) search URLs, filtered to the type's OSM tags and biased toward the point. */
+  function farPhotonUrls(target, lat, lon) {
+    const c = CAT[target];
+    if (!c || !c.tags.length) return [];
+    const tags = c.tags.map(([k, v]) => 'osm_tag=' + encodeURIComponent(k + ':' + v)).join('&');
+    return (FAR_TERMS[target] || [c.name.toLowerCase()]).map((q) =>
+      `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&${tags}&limit=50&lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&zoom=5&location_bias_scale=0.1`);
+  }
+  function parsePhotonFar(json, target, lat, lon, opts, max) {
+    const pts = [];
+    for (const f of (json && json.features) || []) {
+      const p = f.properties || {}, g = f.geometry && f.geometry.coordinates;
+      if (!g) continue;
+      const tags = { name: p.name || '' };
+      if (p.osm_key) tags[p.osm_key] = p.osm_value;
+      if (p.extra && p.extra.ele) tags.ele = p.extra.ele;
+      pts.push({ lat: g[1], lon: g[0], tags });
+    }
+    return farList(pts, target, lat, lon, opts, max);
+  }
+
   /** Target places in an already-loaded/converted tile record (for the tile-scan fallback). */
   function tileCandidates(rec, target, opts) {
     opts = Object.assign({}, DEFAULT_OPTS, opts || {});
@@ -1234,7 +1297,7 @@
     rayInside, segCross,
     DATA_Z, tileKeyFor, tileInfo, tilesForBBox, lonToTileX, latToTileY, tileXToLon, tileYToLat,
     decodeMVT, vtileToRecord, poiTags, cuisineQuery, parseCuisine, CUISINE_VALUES,
-    nearbyPlaces, HYPOTHESES, distToSegsM, TOPUP_SHOPS, TOPUP_CATS, topupQuery, parseTopup, topupTags, candidateQuery, parseCandidates, tileCandidates,
+    nearbyPlaces, HYPOTHESES, distToSegsM, TOPUP_SHOPS, TOPUP_CATS, topupQuery, parseTopup, topupTags, candidateQuery, parseCandidates, tileCandidates, FAR_RINGS_KM, farQuery, parseFar, farList, farPhotonUrls, parsePhotonFar,
     FeatureStore, buildCellIndex, detect, isolationGrid, findRegions, rankSpots, nearestSpot, distanceTransform,
     modelVariants, describeModel, predictAt, scoreReading, evaluateModels, evaluateModelsAsync, topupAroundQuery, parseTopupAround,
   };
